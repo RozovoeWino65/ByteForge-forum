@@ -1,12 +1,13 @@
 /**
  * Настройки фронтенда.
  *
- * По умолчанию используется локальный Java API; для автономной демонстрации выберите 'mock'.
+ * Когда бэкенд Богдана будет готов — поменяйте API_MODE на 'rest'
+ * и укажите адрес сервера в API_BASE_URL. Больше менять ничего не нужно.
  */
 
 export const CONFIG = {
   /** 'mock' — данные в localStorage, 'rest' — реальный HTTP API. */
-  API_MODE: 'rest',
+  API_MODE: 'mock',
 
   /** База REST API (используется только в режиме 'rest'). */
   API_BASE_URL: 'http://localhost:3000/api',
