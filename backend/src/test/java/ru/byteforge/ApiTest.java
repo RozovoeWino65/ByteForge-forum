@@ -19,6 +19,7 @@ class ApiTest {
     String base;
     static { System.setProperty("sun.net.http.allowRestrictedHeaders", "true"); }
     final Gson json = new Gson();
+    final Set<String> registeredUsers = new HashSet<>();
     @BeforeEach void start() throws Exception {
         store = new Store("jdbc:h2:file:" + dir.resolve("forum")); server = Main.server(store, 0);
         base = "http://127.0.0.1:" + server.getAddress().getPort() + "/api";
@@ -47,7 +48,12 @@ class ApiTest {
         return data;
     }
     JsonObject login(String nick) throws Exception {
-        return call("POST", "/auth/login", null, Map.of("username", nick), 200).getAsJsonObject();
+        JsonObject credentials = new JsonObject(); credentials.addProperty("username", nick); credentials.addProperty("password", "validPass123");
+        String key = nick.toLowerCase(Locale.ROOT);
+        JsonElement result = registeredUsers.add(key)
+                ? call("POST", "/auth/register", null, credentials, 201)
+                : call("POST", "/auth/login", null, credentials, 200);
+        return result.getAsJsonObject();
     }
     String token(String nick) throws Exception {
         return login(nick).get("token").getAsString();
@@ -67,7 +73,7 @@ class ApiTest {
         assertEquals(user, login("богдан").get("user")); assertEquals(0, techCount());
 
         var first = post(token, "tech"); String path = "/posts/" + first.get("id").getAsString();
-        assertEquals(Set.of("id","title","body","categoryId","authorId","author","createdAt"), first.keySet());
+        assertEquals(Set.of("id","title","body","categoryId","authorId","author","createdAt","likeCount"), first.keySet());
         assertEquals(user.get("id"), first.get("authorId")); assertEquals("Богдан", first.get("author").getAsString());
         assertEquals("раз\nдва", first.get("body").getAsString()); Instant.parse(first.get("createdAt").getAsString());
 
@@ -90,6 +96,19 @@ class ApiTest {
                 Map.of("title","abc","body"," ","categoryId","tech"),Map.of("title","abc","body","x".repeat(3001),"categoryId","tech"),
                 Map.of("title","abc","body","x","categoryId","missing"),Map.of("title",123,"body","x","categoryId","tech"))) call("POST", "/posts",token,p,422);
     }
+    @Test void commentsLikesAndCommunities() throws Exception {
+        String owner=token("Owner"); JsonObject post=post(owner,"tech"); String postId=post.get("id").getAsString();
+        JsonObject comment=call("POST","/posts/"+postId+"/comments",owner,Map.of("body","Отличный пост"),201).getAsJsonObject();
+        assertEquals(1,call("GET","/posts/"+postId+"/comments",null,null,200).getAsJsonArray().size());
+        call("DELETE","/comments/"+comment.get("id").getAsString(),token("Other"),null,403);
+        call("DELETE","/comments/"+comment.get("id").getAsString(),owner,null,200);
+        JsonObject like=call("POST","/posts/"+postId+"/like",owner,null,200).getAsJsonObject();
+        assertTrue(like.get("liked").getAsBoolean()); assertEquals(1,like.get("likeCount").getAsInt());
+        assertFalse(call("POST","/posts/"+postId+"/like",owner,null,200).getAsJsonObject().get("liked").getAsBoolean());
+        call("POST","/communities",owner,Map.of("name","Java","description","Разработка"),201);
+        assertEquals(1,call("GET","/communities",null,null,200).getAsJsonArray().size());
+    }
+
     @Test void preflight() throws Exception {
         var req = (HttpURLConnection) URI.create(base + "/posts/p_1").toURL().openConnection();
         req.setRequestProperty("Origin", "http://localhost:4173"); req.setRequestMethod("OPTIONS");
