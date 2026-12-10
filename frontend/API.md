@@ -1,92 +1,34 @@
-# Контракт API для бэкенда
+# Контракт API ByteForge
 
-Фронтенд обращается к серверу только из `js/api.js` (`createRestTransport`).
-Ниже — ожидаемые эндпоинты. Пока их нет, работает мок-режим на `localStorage`.
+Базовый URL по умолчанию: `http://localhost:3000/api`. JSON UTF-8. Для приватных операций: `Authorization: Bearer <token>`. Ошибки возвращаются как `{ "message": "..." }`; статусы: 401 — не авторизован, 403 — запрещено, 404 — не найдено, 409 — конфликт, 422 — валидация.
 
-Базовый URL задаётся в `js/config.js` → `API_BASE_URL` (например `http://localhost:3000/api`).
+## Авторизация
 
-## Общие правила
-
-- Формат: JSON, `Content-Type: application/json`.
-- Авторизация: заголовок `Authorization: Bearer <token>` (токен приходит из `/auth/login`).
-- Ошибка: любой не-2xx статус + тело `{ "message": "текст для пользователя" }`.
-  Фронтенд показывает `message` как есть, поэтому текст лучше писать по-русски.
-- Коды: `401` — не авторизован, `403` — нет прав, `404` — не найдено, `422` — ошибка валидации.
-
-## Эндпоинты
+### `POST /auth/register`
+Запрос: `{ "username": "Bogdan", "password": "password123" }`. Ник: 2–24 символа, буквы/цифры/`_`/`-`; пароль: 8–128 символов. Успешный ответ 201: `{ "user": { "id": "u_...", "username": "Bogdan" }, "token": "..." }`.
 
 ### `POST /auth/login`
+Те же поля; успешный ответ 200 того же формата. Неверный пароль/ник — 401. Пароли хранятся в виде PBKDF2-HMAC-SHA256 хеша с солью. У старых пользователей пароля нет — удалите локальную `backend/data/byteforge.mv.db` перед демонстрацией новой схемы и зарегистрируйте аккаунты снова.
 
-Вход по никнейму (без пароля). Если пользователя нет — создаётся.
+## Категории и посты
+- `GET /categories` → `{id,title,description,postCount}[]`.
+- `GET /posts?categoryId=tech` (фильтр необязателен) → массив постов, новые сверху. Пост: `{id,title,body,categoryId,author,authorId,createdAt,likeCount}`.
+- `POST /posts` (Bearer), `{title,body,categoryId}` → 201, созданный пост.
+- `DELETE /posts/:id` (Bearer владельца) → `{ok:true,id}`.
 
-```json
-// запрос
-{ "username": "Artem" }
+Ограничения постов: заголовок 3–140, текст 1–3000 символов.
 
-// 200
-{ "user": { "id": "u_1", "username": "Artem" }, "token": "jwt-or-session-token" }
-```
+## Комментарии
+- `GET /posts/:postId/comments` → массив `{id,postId,body,author,authorId,createdAt}`.
+- `POST /posts/:postId/comments` (Bearer), `{ "body": "..." }` → 201, созданный комментарий. Текст 1–2000 символов.
+- `DELETE /comments/:commentId` (Bearer автора) → `{ok:true,id}`.
 
-Валидация: 2–24 символа, буквы/цифры/`_`/`-`, первый символ — буква или цифра.
+## Лайки
+- `POST /posts/:postId/like` (Bearer) переключает лайк: повторный вызов снимает его. Ответ `{ "liked": true|false, "likeCount": 0 }`.
+- В выдаче постов присутствует `likeCount`. Для состояния пользователя используйте ответ переключения; приватная отметка пока не включена в ленту.
 
-### `GET /categories`
+## Сообщества
+- `GET /communities` → массив `{id,name,description,creatorId,creator,createdAt}`.
+- `POST /communities` (Bearer), `{ "name": "Java", "description": "..." }` → 201, созданное сообщество. Название 2–60 символов, описание до 500; повторяющееся название возвращает 409.
 
-```json
-// 200
-[
-  { "id": "tech", "title": "Технологии", "description": "Код, инструменты, железо", "postCount": 12 }
-]
-```
-
-`postCount` необязателен (если не пришёл — счётчик будет `0`).
-
-### `GET /posts?categoryId=tech`
-
-`categoryId` необязателен. Сортировка: новые сверху.
-
-```json
-// 200
-[
-  {
-    "id": "p_1",
-    "title": "Какую БД выбрать для форума",
-    "body": "Смотрю в сторону PostgreSQL…",
-    "categoryId": "tech",
-    "author": "Богдан",
-    "authorId": "u_2",
-    "createdAt": "2026-11-20T09:12:10.084Z"
-  }
-]
-```
-
-### `POST /posts`
-
-Требует авторизации. Автор берётся из токена.
-
-```json
-// запрос
-{ "title": "Заголовок", "body": "Текст поста", "categoryId": "tech" }
-
-// 201 — созданный пост в формате выше
-```
-
-Ограничения: `title` 3–140 символов, `body` 1–3000 символов, `categoryId` должен существовать.
-
-### `DELETE /posts/:id`
-
-Требует авторизации. Удалять можно только свои посты (иначе `403`).
-
-```json
-// 200
-{ "ok": true, "id": "p_1" }
-```
-
-## Соответствие коду
-
-| Метод клиента (`createApi`) | HTTP |
-| --- | --- |
-| `api.login(username)` | `POST /auth/login` |
-| `api.listCategories()` | `GET /categories` |
-| `api.listPosts({ categoryId })` | `GET /posts` |
-| `api.createPost({ title, body, categoryId }, session)` | `POST /posts` |
-| `api.deletePost(id, session)` | `DELETE /posts/:id` |
+Сообщества пока без членства/подписок, редактирования и удаления. РСЯ не входит в текущий scope.
