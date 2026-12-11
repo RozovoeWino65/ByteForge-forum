@@ -55,6 +55,16 @@ export function timeAgo(iso, now = Date.now()) {
   return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 }
 
+/** Склонение: plural(3, ['пост', 'поста', 'постов']) → 'поста'. */
+export function plural(count, forms) {
+  const value = Math.abs(Number(count) || 0) % 100;
+  const last = value % 10;
+  if (value > 10 && value < 20) return forms[2];
+  if (last > 1 && last < 5) return forms[1];
+  if (last === 1) return forms[0];
+  return forms[2];
+}
+
 /** Автоматическая высота textarea под содержимое. */
 export function autoGrow(textarea) {
   textarea.style.height = 'auto';
@@ -68,6 +78,10 @@ export function icon(name) {
     exit: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3" />',
     trash: '<path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-8 0 1 13h8l1-13" />',
     send: '<path d="M4 12 20 4l-7 16-2-6-7-2Z" />',
+    heart: '<path d="M12 20s-7-4.35-7-9a4 4 0 0 1 7-2.65A4 4 0 0 1 19 11c0 4.65-7 9-7 9Z" />',
+    comment: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3v-5.5A8 8 0 0 1 11 4h2a8 8 0 0 1 8 8Z" />',
+    back: '<path d="M15 18l-6-6 6-6" />',
+    users: '<path d="M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM21 20v-2a4 4 0 0 0-3-3.87M16.5 3.5a3.5 3.5 0 0 1 0 6.9" />',
   };
 
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

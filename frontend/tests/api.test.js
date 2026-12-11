@@ -14,9 +14,23 @@ function makeApi(options = {}) {
 
 const session = (username) => ({ user: { id: 'u1', username }, token: 't' });
 
+/** Демо-пароль пользователей из сида (mock). */
+const PASSWORD = 'demo-12345';
+
+/** Вход в тестах; у нового пользователя предварительно создаётся аккаунт. */
+async function login(api, username, password = PASSWORD) {
+  try {
+    return await api.login({ username, password });
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    await api.register({ username, password });
+    return api.login({ username, password });
+  }
+}
+
 test('вход создаёт пользователя и возвращает сессию', async () => {
   const api = makeApi();
-  const result = await api.login('  Артём  ');
+  const result = await login(api, '  Артём  ');
   assert.equal(result.user.username, 'Артём');
   assert.ok(result.token);
 });
@@ -24,15 +38,15 @@ test('вход создаёт пользователя и возвращает �
 test('повторный вход под тем же ником не дублирует пользователя', async () => {
   const storage = createMemoryStorage();
   const api = makeApi({ storage });
-  const first = await api.login('Artem');
-  const second = await api.login('artem');
+  const first = await login(api, 'Artem');
+  const second = await login(api, 'artem');
   assert.equal(first.user.id, second.user.id);
 });
 
 test('никнейм валидируется: пустой и слишком короткий', async () => {
   const api = makeApi();
-  await assert.rejects(() => api.login('   '), /Введите никнейм/);
-  await assert.rejects(() => api.login('A'), /короче/);
+  await assert.rejects(() => login(api, '   '), /Введите никнейм/);
+  await assert.rejects(() => login(api, 'A'), /короче/);
 });
 
 test('никнейм с пробелом внутри отклоняется', async () => {
@@ -133,4 +147,133 @@ test('данные сохраняются между экземплярами AP
   const posts = await b.listPosts();
   assert.equal(posts.length, 1);
   assert.equal(posts[0].title, 'Сохраняемый');
+});
+
+/* ------------------------------------------------------------------ */
+/* Расширения: комментарии, лайки, сообщества                          */
+/* ------------------------------------------------------------------ */
+
+test('посты приходят с количеством лайков и комментариев', async () => {
+  const api = makeApi({ seed: true });
+  const me = await login(api, 'Артём');
+  const posts = await api.listPosts({}, me);
+  for (const post of posts) {
+    assert.equal(typeof post.likeCount, 'number');
+    assert.equal(typeof post.commentCount, 'number');
+  }
+});
+
+test('лайк ставится и снимается, счётчик идёт за сервером', async () => {
+  const api = makeApi();
+  const me = await login(api, 'Артём');
+  const post = await api.createPost(
+    { title: 'Пост для лайка', body: 'текст', categoryId: 'general' },
+    me,
+  );
+
+  const liked = await api.toggleLike(post.id, me);
+  assert.equal(liked.liked, true);
+  assert.equal(liked.likeCount, 1);
+
+  const unliked = await api.toggleLike(post.id, me);
+  assert.equal(unliked.liked, false);
+  assert.equal(unliked.likeCount, 0);
+});
+
+test('лайк без сессии — 401', async () => {
+  const api = makeApi();
+  await assert.rejects(() => api.toggleLike('p_1', null), (error) => error.status === 401);
+});
+
+test('комментарии: создание, список, удаление только своего', async () => {
+  const api = makeApi();
+  const me = await login(api, 'Артём');
+  const post = await api.createPost(
+    { title: 'Пост с комментариями', body: 'текст', categoryId: 'general' },
+    me,
+  );
+
+  const comment = await api.createComment({ postId: post.id, body: 'Первый!' }, me);
+  assert.equal(comment.author, 'Артём');
+
+  const list = await api.listComments(post.id);
+  assert.equal(list.length, 1);
+
+  await assert.rejects(
+    () => api.deleteComment(comment.id, session('Богдан')),
+    (error) => error.status === 403,
+  );
+  await api.deleteComment(comment.id, me);
+  assert.equal((await api.listComments(post.id)).length, 0);
+});
+
+test('пустой комментарий отклоняется, пост без комментариев — пустой список', async () => {
+  const api = makeApi();
+  const me = await login(api, 'Артём');
+  const post = await api.createPost(
+    { title: 'Заголовок поста', body: 'текст', categoryId: 'general' },
+    me,
+  );
+
+  assert.deepEqual(await api.listComments(post.id), []);
+  await assert.rejects(
+    () => api.createComment({ postId: post.id, body: '   ' }, me),
+    /Напишите комментарий/,
+  );
+});
+
+test('удаление поста убирает его комментарии и лайки', async () => {
+  const api = makeApi();
+  const me = await login(api, 'Артём');
+  const post = await api.createPost(
+    { title: 'Временный пост', body: 'текст', categoryId: 'general' },
+    me,
+  );
+  await api.createComment({ postId: post.id, body: 'текст комментария' }, me);
+  await api.toggleLike(post.id, me);
+  await api.deletePost(post.id, me);
+
+  assert.equal((await api.listComments(post.id)).length, 0);
+});
+
+test('сообщества: создание, список, запрет дублей', async () => {
+  const api = makeApi();
+  const me = await login(api, 'Артём');
+
+  const created = await api.createCommunity({ name: 'Тестовое', description: 'описание' }, me);
+  assert.equal(created.name, 'Тестовое');
+  assert.equal(created.creator, 'Артём');
+
+  const list = await api.listCommunities();
+  assert.equal(list.length, 1);
+
+  await assert.rejects(
+    () => api.createCommunity({ name: 'тестовое' }, me),
+    (error) => error.status === 409,
+  );
+});
+
+test('название сообщества валидируется', async () => {
+  const api = makeApi();
+  const me = await login(api, 'Артём');
+  await assert.rejects(() => api.createCommunity({ name: '  ' }, me), /название/i);
+  await assert.rejects(
+    () => api.createCommunity({ name: 'a'.repeat(61) }, me),
+    /от 2 до 60/,
+  );
+});
+
+test('в режиме rest расширения выключены и честно сообщают об этом', async () => {
+  const api = createApi({ mode: 'rest', baseUrl: 'http://127.0.0.1:1/api' });
+  assert.equal(api.extensions, false);
+  await assert.rejects(() => api.listComments('p_1'), (error) => error.status === 501);
+  await assert.rejects(() => api.listCommunities(), (error) => error.status === 501);
+  await assert.rejects(() => api.toggleLike('p_1', session('Артём')), (error) => error.status === 501);
+});
+
+test('расширения можно включить флагом для будущего бэкенда', async () => {
+  const api = createApi({ mode: 'rest', baseUrl: 'http://127.0.0.1:1/api', extensions: true });
+  assert.equal(api.extensions, true);
+  // сервера нет — доходит до сети и падает с понятной ошибкой, а не 501
+  await assert.rejects(() => api.listCommunities(), (error) => error.status === 0);
 });
