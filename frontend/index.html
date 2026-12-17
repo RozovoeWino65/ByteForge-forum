@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>ByteForge — форум</title>
-    <meta name="description" content="ByteForge — учебный форум: вход по никнейму, категории и посты." />
+    <meta name="description" content="ByteForge — учебный форум: вход по никнейму, категории, сообщества и голосование за посты." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%236c5ce7'/><text x='12' y='17' font-size='14' font-family='sans-serif' text-anchor='middle' fill='white'>B</text></svg>" />
     <link rel="stylesheet" href="css/styles.css" />
   </head>
@@ -19,16 +19,7 @@
           <span class="brand__name">ByteForge</span>
         </div>
         <h1 class="auth__title">Вход на форум</h1>
-        <p class="muted">Введите никнейм — этого достаточно, чтобы читать и писать посты.</p>
-
-        <div class="tabs" id="auth-tabs" role="tablist" aria-label="Вход или регистрация">
-          <button class="tab" id="tab-login" type="button" role="tab" aria-selected="true" data-mode="login">
-            Вход
-          </button>
-          <button class="tab" id="tab-register" type="button" role="tab" aria-selected="false" data-mode="register">
-            Регистрация
-          </button>
-        </div>
+        <p class="muted">Введите никнейм — этого достаточно, чтобы читать, писать и голосовать. Если аккаунта ещё нет, он создастся автоматически.</p>
 
         <form class="auth__form" id="login-form" novalidate>
           <label class="field">
@@ -39,22 +30,8 @@
               name="username"
               type="text"
               autocomplete="username"
-              placeholder="Например, Artem"
-              maxlength="24"
-              required
-            />
-          </label>
-
-          <label class="field">
-            <span class="field__label">Пароль</span>
-            <input
-              class="input"
-              id="login-password"
-              name="password"
-              type="password"
-              autocomplete="current-password"
-              placeholder="Не короче 8 символов"
-              maxlength="128"
+              placeholder="Например, Artem_01"
+              maxlength="20"
               required
             />
           </label>
@@ -64,7 +41,7 @@
         </form>
 
         <p class="auth__hint muted" id="auth-hint">
-          Нет аккаунта? Нажмите «Регистрация» — пароль хранится только на сервере в виде хеша.
+          Никнейм: 3–20 символов, латинские буквы, цифры и «_». Пароль для MVP не нужен.
         </p>
       </div>
     </section>
@@ -81,6 +58,7 @@
           <nav class="nav" id="nav" aria-label="Разделы">
             <a class="nav__link" href="#/forum">Форум</a>
             <a class="nav__link" href="#/communities">Сообщества</a>
+            <a class="nav__link" href="#/profile">Профиль</a>
           </nav>
           <a class="userchip" id="user-chip" href="#/profile">
             <span class="avatar avatar--sm" id="user-avatar" aria-hidden="true"></span>
@@ -89,6 +67,9 @@
           <button class="btn btn--ghost" id="logout-btn" type="button">Выход</button>
         </div>
       </header>
+
+      <!-- Широкий рекламный баннер под шапкой -->
+      <div class="ad-top" id="ad-top"></div>
 
       <div class="layout">
         <aside class="sidebar card">
@@ -99,49 +80,15 @@
         <main class="content" id="main">
           <!-- Лента постов -->
           <section id="feed-view">
-            <form class="card composer" id="composer" novalidate>
-              <div class="composer__head">
-                <span class="avatar avatar--sm" id="composer-avatar" aria-hidden="true"></span>
-                <strong>Новый пост</strong>
+            <div class="feed-toolbar">
+              <div class="feed-head">
+                <h2 class="feed-head__title" id="feed-title">Все посты</h2>
+                <span class="badge" id="feed-count">0</span>
               </div>
-
-              <label class="field">
-                <span class="field__label">Категория</span>
-                <select class="input" id="composer-category"></select>
-              </label>
-
-              <label class="field">
-                <span class="field__label">Заголовок</span>
-                <input
-                  class="input"
-                  id="composer-title"
-                  type="text"
-                  maxlength="140"
-                  placeholder="О чём пост?"
-                />
-              </label>
-
-              <label class="field">
-                <span class="field__label">Текст поста</span>
-                <textarea
-                  class="input input--area"
-                  id="composer-body"
-                  rows="3"
-                  maxlength="3000"
-                  placeholder="Поделитесь мыслями…"
-                ></textarea>
-              </label>
-
-              <div class="composer__foot">
-                <span class="counter" id="composer-counter">0 / 3000</span>
-                <p class="field__error" id="composer-error" role="alert" hidden></p>
-                <button class="btn btn--primary" id="composer-submit" type="submit">Опубликовать</button>
+              <div class="sorting" id="sort-toggle" role="group" aria-label="Сортировка">
+                <button class="sort" type="button" data-sort="new" aria-pressed="true">Новые</button>
+                <button class="sort" type="button" data-sort="top" aria-pressed="false">Топ</button>
               </div>
-            </form>
-
-            <div class="feed-head">
-              <h2 class="feed-head__title" id="feed-title">Все посты</h2>
-              <span class="badge" id="feed-count">0</span>
             </div>
 
             <div class="feed" id="feed" aria-live="polite"></div>
@@ -156,8 +103,77 @@
           <!-- Профиль -->
           <section id="profile-view" hidden></section>
         </main>
+
+        <!-- Боковой рекламный баннер (только на десктопе) -->
+        <aside class="sidebar-ad" id="ad-sidebar" aria-label="Реклама"></aside>
       </div>
     </div>
+
+    <!-- Модальное окно создания поста -->
+    <div class="modal" id="composer-modal" hidden>
+      <div class="modal__backdrop" data-close="1"></div>
+      <div class="modal__card card" role="dialog" aria-modal="true" aria-labelledby="composer-title-heading">
+        <div class="modal__head">
+          <h2 class="modal__title" id="composer-title-heading">Новый пост</h2>
+          <button class="modal__close" type="button" id="composer-close" aria-label="Закрыть">×</button>
+        </div>
+        <form class="composer" id="composer" novalidate>
+          <label class="field">
+            <span class="field__label">Категория</span>
+            <select class="input" id="composer-category"></select>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Сообщество (необязательно)</span>
+            <select class="input" id="composer-community"></select>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Заголовок</span>
+            <input
+              class="input"
+              id="composer-title"
+              type="text"
+              maxlength="140"
+              placeholder="О чём пост?"
+            />
+          </label>
+
+          <label class="field">
+            <span class="field__label">Текст поста</span>
+            <textarea
+              class="input input--area"
+              id="composer-body"
+              rows="5"
+              maxlength="3000"
+              placeholder="Поделитесь мыслями…"
+            ></textarea>
+          </label>
+
+          <div class="composer__foot">
+            <span class="counter" id="composer-counter">0 / 3000</span>
+            <p class="field__error" id="composer-error" role="alert" hidden></p>
+            <button class="btn btn--ghost" type="button" id="composer-cancel">Отмена</button>
+            <button class="btn btn--primary" id="composer-submit" type="submit">Опубликовать</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Модальное окно подтверждения удаления -->
+    <div class="modal" id="confirm-modal" hidden>
+      <div class="modal__backdrop" data-close="1"></div>
+      <div class="modal__card card modal__card--sm" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <h2 class="modal__title" id="confirm-title">Удалить?</h2>
+        <p class="muted" id="confirm-text">Действие нельзя отменить.</p>
+        <div class="modal__actions">
+          <button class="btn btn--ghost" type="button" id="confirm-cancel">Отмена</button>
+          <button class="btn btn--danger btn--solid" type="button" id="confirm-ok">Удалить</button>
+        </div>
+      </div>
+    </div>
+
+    <button class="fab" id="new-post-fab" type="button" hidden>+ Новый пост</button>
 
     <div class="banner" id="mode-banner" role="status" hidden></div>
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

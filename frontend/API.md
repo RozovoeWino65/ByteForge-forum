@@ -7,14 +7,14 @@
 
 | Раздел | Бэкенд | Фронтенд |
 | --- | --- | --- |
-| Регистрация и вход (никнейм + пароль) | ✅ реализовано | ✅ подключено |
+| Вход по никнейму (без пароля) | ✅ реализовано | ✅ подключено |
 | Категории, посты, удаление своих постов | ✅ реализовано | ✅ подключено |
+| Голоса (upvote / downvote) | ✅ реализовано | ✅ подключено |
 | Комментарии | ✅ реализовано | ✅ подключено |
-| Лайки | ✅ реализовано | ✅ подключено (состояние своего лайка — см. ограничения) |
-| Сообщества | ✅ реализовано | ✅ подключено |
+| Сообщества и вступление | ✅ реализовано | ✅ подключено |
+| Профиль (счётчики, свои посты) | ✅ реализовано | ✅ подключено |
 
-Всё перечисленное ниже проверено по исходникам `backend/` (коммит `1c5af46`).
-Демо без сервера: `?api=mock` (там же доступен полный набор функций).
+Демо без сервера: `?api=mock` (в моке доступен полный набор функций).
 
 **Режимы фронтенда.** `rest` — по умолчанию; `mock` — данные в `localStorage`, сервер не нужен.
 Переключается без правки файлов и запоминается:
@@ -25,50 +25,43 @@ http://localhost:4173/?api=rest     # вернуться к серверу
 http://localhost:4173/?apiBase=http://127.0.0.1:3000/api
 ```
 
-Без параметров `config.js` берёт значение из `localStorage`, а если его нет — `rest`.
-
 ## Общие правила
 
 - Формат: JSON, `Content-Type: application/json`.
 - Авторизация: заголовок `Authorization: Bearer <token>` (токен приходит из `/auth/login`).
 - Ошибка: любой не-2xx статус + тело `{ "message": "текст для пользователя" }`.
-  Фронтенд показывает `message` как есть, поэтому текст лучше писать по-русски.
-- Коды: `401` — не авторизован, `403` — нет прав, `404` — не найдено, `422` — ошибка валидации.
+  Фронтенд показывает `message` как есть, поэтому текст пишется по-русски.
+- Коды: `401` — не авторизован, `403` — нет прав, `404` — не найдено, `409` — конфликт, `422` — ошибка валидации.
 
 ## Эндпоинты
 
-### `POST /auth/register` и `POST /auth/login`
+### `POST /auth/login` — вход по никнейму
 
-Вход по **никнейму и паролю**. Аккаунт создаётся только регистрацией:
-`login` не создаёт пользователя, а отвечает `401 «Неверный никнейм или пароль»`.
+Вход только по никнейму, без пароля. Если пользователя с таким ником нет —
+аккаунт создаётся автоматически; если есть (без учёта регистра) — выдаётся новая сессия.
 
 ```json
-// запрос (оба маршрута)
-{ "username": "Artem", "password": "пароль12345" }
+// запрос
+{ "username": "Artem" }
 
-// register → 201, login → 200
-{ "user": { "id": "u_1", "username": "Artem" }, "token": "случайный-токен" }
+// 200
+{ "user": { "id": "u_…", "username": "Artem", "bio": "", "createdAt": "2026-12-16T10:00:00Z" }, "token": "случайный-токен" }
 ```
 
-- Валидация никнейма: 2–24 символа, буквы/цифры/`_`/`-`, первый символ — буква или цифра.
-- Валидация пароля: 8–128 символов.
-- Занятый никнейм (без учёта регистра) → `409 «Такой никнейм уже занят»`.
-- Пароль хранится на сервере как PBKDF2-SHA256 (120 000 итераций) с солью; в браузер не возвращается.
+- Валидация никнейма: **3–20 символов, только латинские буквы, цифры и `_`**, уникальность без учёта регистра.
+- Неверный формат → `422`.
 
 ### `GET /categories`
 
 ```json
 // 200
-[
-  { "id": "tech", "title": "Технологии", "description": "Код, инструменты, железо", "postCount": 12 }
-]
+[ { "id": "tech", "title": "Технологии", "description": "Код, инструменты, железо", "postCount": 12 } ]
 ```
 
-`postCount` необязателен (если не пришёл — счётчик будет `0`).
+### `GET /posts?categoryId=tech&communityId=g_1&sort=top`
 
-### `GET /posts?categoryId=tech`
-
-`categoryId` необязателен. Сортировка: новые сверху.
+Все параметры необязательны. `sort`: `new` (по умолчанию) или `top` (по рейтингу).
+Если передан `Authorization`, сервер заполняет `myVote` для зрителя.
 
 ```json
 // 200
@@ -78,64 +71,54 @@ http://localhost:4173/?apiBase=http://127.0.0.1:3000/api
     "title": "Какую БД выбрать для форума",
     "body": "Смотрю в сторону PostgreSQL…",
     "categoryId": "tech",
-    "author": "Богдан",
+    "communityId": null,
+    "communityName": null,
     "authorId": "u_2",
+    "author": "Artem",
     "createdAt": "2026-11-20T09:12:10.084Z",
-    "likeCount": 3
+    "score": 3,
+    "upvotes": 4,
+    "downvotes": 1,
+    "myVote": 0,
+    "commentCount": 5
   }
 ]
 ```
 
-`likeCount` сервер считает сам. Поля `likedByMe` в ответе нет — фронт определяет
-состояние своего лайка по ответу `POST /posts/:id/like`.
+### `POST /posts` (Bearer)
 
-### `POST /posts`
-
-Требует авторизации. Автор берётся из токена.
+Автор берётся из токена.
 
 ```json
 // запрос
-{ "title": "Заголовок", "body": "Текст поста", "categoryId": "tech" }
+{ "title": "Заголовок", "body": "Текст поста", "categoryId": "tech", "communityId": "g_1" }
 
-// 201 — созданный пост в формате выше
+// 201 — созданный пост в формате выше (communityId можно не передавать)
 ```
 
-Ограничения: `title` 3–140 символов, `body` 1–3000 символов, `categoryId` должен существовать.
+Ограничения: `title` 3–140, `body` 1–3000, `categoryId` существует, `communityId` (если задан) существует.
 
-### `DELETE /posts/:id`
+### `DELETE /posts/:id` (Bearer, только автор)
 
-Требует авторизации. Удалять можно только свои посты (иначе `403`).
+Удаляет пост. Комментарии и голоса удаляются каскадом (внешние ключи `ON DELETE CASCADE`).
+Чужой пост → `403`.
 
 ```json
-// 200
 { "ok": true, "id": "p_1" }
 ```
 
-## Соответствие коду
+### `POST /posts/:id/vote` (Bearer) — голос
 
-| Метод клиента (`createApi`) | HTTP |
-| --- | --- |
-| `api.login(username)` | `POST /auth/login` |
-| `api.listCategories()` | `GET /categories` |
-| `api.listPosts({ categoryId })` | `GET /posts` |
-| `api.createPost({ title, body, categoryId }, session)` | `POST /posts` |
-| `api.deletePost(id, session)` | `DELETE /posts/:id` |
-| `api.register({ username, password })` | `POST /auth/register` |
-| `api.login({ username, password })` | `POST /auth/login` |
-| `api.listComments(postId)` | `GET /posts/:id/comments` |
-| `api.createComment({ postId, body }, session)` | `POST /posts/:id/comments` |
-| `api.deleteComment(id, session)` | `DELETE /comments/:id` |
-| `api.toggleLike(postId, session)` | `POST /posts/:id/like` |
-| `api.listCommunities()` | `GET /communities` |
-| `api.createCommunity({ name, description }, session)` | `POST /communities` |
+```json
+// запрос
+{ "value": 1 }   // 1 — за, -1 — против, 0 — снять голос
 
-Строки с комментариями, лайками и сообществами — расширения: управляются флагом
-`EXTENSIONS` в `js/config.js` (по умолчанию включены).
+// 200
+{ "score": 3, "upvotes": 4, "downvotes": 1, "myVote": 1 }
+```
 
-## Комментарии, лайки, сообщества (реализованы)
-
-Маршруты совпадают с тем, что уже умеет фронтенд, флаг `EXTENSIONS` в `js/config.js`
-включён по умолчанию.
+Один пользователь — один голос. Повторный клик по тому же голосу снимает его;
+противоположный — переключает. В БД хранится в `post_votes(post_id, user_id, vote_value)`.
 
 ### Комментарии
 
@@ -146,53 +129,70 @@ http://localhost:4173/?apiBase=http://127.0.0.1:3000/api
 | `DELETE /comments/:id` (Bearer, только автор) | 200: `{ok, id}`; чужой — 403 |
 
 ```json
-{
-  "id": "c_1",
-  "postId": "p_1",
-  "body": "Текст комментария",
-  "author": "Артём",
-  "authorId": "u_1",
-  "createdAt": "2026-11-20T10:00:00Z"
-}
+{ "id": "c_1", "postId": "p_1", "body": "Текст", "author": "Artem", "authorId": "u_2", "createdAt": "2026-11-20T10:00:00Z" }
 ```
 
-Ограничения: `body` 1–2000 символов; пустой текст → 422.
-
-### Лайки
-
-`POST /posts/:id/like` (Bearer) — переключатель: ставит лайк, если его нет, и снимает, если есть.
-
-```json
-// 200
-{ "liked": true, "likeCount": 4 }
-```
+Ограничения: `body` 1–2000; пустой текст → `422`.
 
 ### Сообщества
 
 | Маршрут | Ответ |
 | --- | --- |
 | `GET /communities` | 200: массив, новые сверху |
-| `POST /communities` (Bearer) | 201: созданное сообщество; дубль названия — 409 |
+| `GET /communities/:id` | 200: одно сообщество |
+| `POST /communities` (Bearer) | 201: создано (создатель сразу участник); дубль названия — 409 |
+| `POST /communities/:id/join` (Bearer) | 200: сообщество с `isMember: true` |
+| `POST /communities/:id/leave` (Bearer) | 200: сообщество с `isMember: false` |
 
 ```json
 {
   "id": "g_1",
   "name": "Java и JVM",
   "description": "Про Spring, Maven и всё, что крутится на JVM",
-  "creator": "Богдан",
+  "creator": "Artem",
   "creatorId": "u_2",
-  "createdAt": "2026-11-20T09:00:00Z"
+  "createdAt": "2026-11-20T09:00:00Z",
+  "memberCount": 3,
+  "postCount": 7,
+  "isMember": true
 }
 ```
 
-Ограничения: название 2–60 символов (уникальное без учёта регистра), описание 1–500 символов
-(обязательное). Членства и подписок нет.
+Ограничения: название 2–60 символов (уникальное без учёта регистра), описание 1–500 символов (обязательное).
 
-### Известные ограничения
+### `GET /profile` (Bearer) — профиль текущего пользователя
+
+```json
+{
+  "user": { "id": "u_2", "username": "Artem", "bio": "", "createdAt": "2026-11-20T09:00:00Z" },
+  "postCount": 5,
+  "commentCount": 12,
+  "posts": [ /* посты пользователя в формате поста */ ]
+}
+```
+
+## Соответствие коду
+
+| Метод клиента (`createApi`) | HTTP |
+| --- | --- |
+| `api.login({ username })` | `POST /auth/login` |
+| `api.listCategories()` | `GET /categories` |
+| `api.listPosts({ categoryId, communityId, sort })` | `GET /posts` |
+| `api.createPost({ title, body, categoryId, communityId }, session)` | `POST /posts` |
+| `api.deletePost(id, session)` | `DELETE /posts/:id` |
+| `api.votePost(id, value, session)` | `POST /posts/:id/vote` |
+| `api.listComments(postId)` | `GET /posts/:id/comments` |
+| `api.createComment({ postId, body }, session)` | `POST /posts/:id/comments` |
+| `api.deleteComment(id, session)` | `DELETE /comments/:id` |
+| `api.listCommunities(session)` | `GET /communities` |
+| `api.getCommunity(id, session)` | `GET /communities/:id` |
+| `api.createCommunity({ name, description }, session)` | `POST /communities` |
+| `api.joinCommunity(id, session)` | `POST /communities/:id/join` |
+| `api.leaveCommunity(id, session)` | `POST /communities/:id/leave` |
+| `api.getProfile(session)` | `GET /profile` |
+
+## Известные ограничения
 
 - `GET /posts/:id` отсутствует — детальная страница берёт пост из `GET /posts`.
-- Состояние «мой лайк» после перезагрузки страницы не восстанавливается: сервер не отдаёт
-  `likedByMe`. Кнопка показывает счётчик и включается визуально после нажатия.
-- В `GET /posts` нет `commentCount` — счётчик комментариев в карточке ленты равен 0,
-  пока не открыть пост (в моке считается).
+- Вход без пароля — учебный режим: любой, кто введёт существующий ник, получит сессию.
 - CORS: разрешены только `http://localhost:4173` и `http://127.0.0.1:4173`.

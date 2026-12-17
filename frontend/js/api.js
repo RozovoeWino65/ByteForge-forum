@@ -1,38 +1,32 @@
 /**
  * ByteForge — слой доступа к данным (API-клиент).
  *
- * Это единственное место, где фронтенд «разговаривает с сервером».
- * Поддерживаются два режима:
+ * Единственное место, где фронтенд «разговаривает с сервером». Поддерживаются
+ * два режима с одинаковым публичным интерфейсом:
  *
- *   mode: 'mock' — данные хранятся в localStorage браузера (бэкенда ещё нет);
- *   mode: 'rest' — обычные HTTP-запросы к REST API бэкенда.
+ *   mode: 'mock' — данные в localStorage (демо без сервера, ?api=mock);
+ *   mode: 'rest' — HTTP-запросы к REST API бэкенда (по умолчанию).
  *
- * Публичный интерфейс в обоих режимах одинаковый:
+ * Публичный интерфейс:
  *   login(), listCategories(), listPosts(), createPost(), deletePost(),
- *   listComments(), createComment(), deleteComment(),
- *   toggleLike(), listCommunities(), createCommunity()
- * Поэтому переключение на реальный бэкенд = одна строка в js/config.js.
- *
- * Комментарии, лайки и сообщества — расширения: в режиме rest они доступны,
- * только когда маршруты реализованы на сервере (флаг EXTENSIONS в config.js).
+ *   votePost(), listComments(), createComment(), deleteComment(),
+ *   listCommunities(), getCommunity(), createCommunity(), joinCommunity(),
+ *   leaveCommunity(), getProfile()
  *
  * Модуль не зависит от DOM и от браузера: хранилище передаётся снаружи,
  * поэтому его можно тестировать в Node.js (см. tests/).
  */
 
 const DB_KEY = 'byteforge:db';
-/** 2 — добавлены комментарии, лайки и сообщества (старая база пересоздаётся). */
-const DB_VERSION = 2;
+/** 3 — голоса, сообщества с участниками, профиль, лента «Топ» (старая база пересоздаётся). */
+const DB_VERSION = 3;
 
 /** Ограничения полей — используются и в валидации, и в подсчёте символов в UI. */
 export const LIMITS = {
-  username: { min: 2, max: 24 },
-  password: { min: 8, max: 128 },
+  username: { min: 3, max: 20 },
   title: { min: 3, max: 140 },
   body: { min: 1, max: 3000 },
-  /** На бэкенде VARCHAR(2000), ограничение в Api.java — 1..2000. */
   comment: { min: 1, max: 2000 },
-  /** На бэкенде: название 2..60, описание до 500. */
   community: { nameMin: 2, nameMax: 60, descriptionMax: 500 },
 };
 
@@ -58,62 +52,40 @@ export class ApiError extends Error {
 /* Валидация                                                           */
 /* ------------------------------------------------------------------ */
 
-const USERNAME_RE = /^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u;
+/** Никнейм: 3–20 символов, только латинские буквы, цифры и «_». */
+const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 
 export function validateUsername(value) {
   const name = String(value ?? '').trim();
   if (!name) throw new ApiError('Введите никнейм', 422);
-  if (name.length < LIMITS.username.min) {
-    throw new ApiError(`Никнейм короче ${LIMITS.username.min} символов`, 422);
-  }
-  if (name.length > LIMITS.username.max) {
-    throw new ApiError(`Никнейм длиннее ${LIMITS.username.max} символов`, 422);
+  if (name.length < LIMITS.username.min || name.length > LIMITS.username.max) {
+    throw new ApiError('Никнейм должен быть от ' + LIMITS.username.min + ' до ' + LIMITS.username.max + ' символов', 422);
   }
   if (!USERNAME_RE.test(name)) {
-    throw new ApiError('В никнейме можно использовать буквы, цифры, «_» и «-»', 422);
+    throw new ApiError('В никнейме допустимы латинские буквы, цифры и «_»', 422);
   }
   return name;
-}
-
-export function validatePassword(value) {
-  const password = String(value ?? '');
-  if (!password) throw new ApiError('Введите пароль', 422);
-  if (password.length < LIMITS.password.min) {
-    throw new ApiError(`Пароль должен содержать от ${LIMITS.password.min} до ${LIMITS.password.max} символов`, 422);
-  }
-  if (password.length > LIMITS.password.max) {
-    throw new ApiError(`Пароль должен содержать от ${LIMITS.password.min} до ${LIMITS.password.max} символов`, 422);
-  }
-  return password;
 }
 
 export function validateTitle(value) {
   const title = String(value ?? '').trim().replace(/\s+/g, ' ');
   if (!title) throw new ApiError('Введите заголовок поста', 422);
-  if (title.length < LIMITS.title.min) {
-    throw new ApiError(`Заголовок короче ${LIMITS.title.min} символов`, 422);
-  }
-  if (title.length > LIMITS.title.max) {
-    throw new ApiError(`Заголовок длиннее ${LIMITS.title.max} символов`, 422);
-  }
+  if (title.length < LIMITS.title.min) throw new ApiError('Заголовок короче ' + LIMITS.title.min + ' символов', 422);
+  if (title.length > LIMITS.title.max) throw new ApiError('Заголовок длиннее ' + LIMITS.title.max + ' символов', 422);
   return title;
 }
 
 export function validateBody(value) {
   const body = String(value ?? '').trim();
   if (body.length < LIMITS.body.min) throw new ApiError('Напишите текст поста', 422);
-  if (body.length > LIMITS.body.max) {
-    throw new ApiError(`Текст поста длиннее ${LIMITS.body.max} символов`, 422);
-  }
+  if (body.length > LIMITS.body.max) throw new ApiError('Текст поста длиннее ' + LIMITS.body.max + ' символов', 422);
   return body;
 }
 
 export function validateComment(value) {
   const text = String(value ?? '').trim();
   if (!text) throw new ApiError('Напишите комментарий', 422);
-  if (text.length > LIMITS.comment.max) {
-    throw new ApiError(`Длина комментария — от 1 до ${LIMITS.comment.max} символов`, 422);
-  }
+  if (text.length > LIMITS.comment.max) throw new ApiError('Длина комментария — от 1 до ' + LIMITS.comment.max + ' символов', 422);
   return text;
 }
 
@@ -121,21 +93,16 @@ export function validateCommunityName(value) {
   const name = String(value ?? '').trim().replace(/\s+/g, ' ');
   if (!name) throw new ApiError('Введите название сообщества', 422);
   if (name.length < LIMITS.community.nameMin || name.length > LIMITS.community.nameMax) {
-    throw new ApiError(
-      `Название сообщества: от ${LIMITS.community.nameMin} до ${LIMITS.community.nameMax} символов`,
-      422,
-    );
+    throw new ApiError('Название сообщества: от ' + LIMITS.community.nameMin + ' до ' + LIMITS.community.nameMax + ' символов', 422);
   }
   return name;
 }
 
 export function validateCommunityDescription(value) {
   const description = String(value ?? '').trim();
+  if (!description) throw new ApiError('Введите описание сообщества', 422);
   if (description.length > LIMITS.community.descriptionMax) {
-    throw new ApiError(
-      `Описание длиннее ${LIMITS.community.descriptionMax} символов`,
-      422,
-    );
+    throw new ApiError('Описание длиннее ' + LIMITS.community.descriptionMax + ' символов', 422);
   }
   return description;
 }
@@ -146,56 +113,17 @@ function requireSession(session) {
   return username;
 }
 
-/** Ошибка для возможностей, которых ещё нет на сервере. */
-function unavailable(what) {
-  return new ApiError(`${what}: серверный API ещё не готов`, 501);
-}
-
 /* ------------------------------------------------------------------ */
 /* Утилиты                                                             */
 /* ------------------------------------------------------------------ */
 
 let idCounter = 0;
-function createId(prefix = 'id') {
+function createId(prefix) {
   idCounter += 1;
   const random =
     globalThis.crypto?.randomUUID?.() ??
-    `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}_${random}${idCounter}`;
-}
-
-/** Демо-пароль сид-пользователей (в мок-режиме). */
-const SEED_PASSWORD = 'demo-12345';
-
-/**
- * PBKDF2-SHA256, 120 000 итераций — как на бэкенде (Store.passwordHash).
- * Пароль в открытом виде в localStorage не хранится.
- */
-const hashCache = new Map();
-
-async function hashPassword(password, salt = 'byteforge-mock-salt') {
-  const cacheKey = `${salt}:${password}`;
-  if (hashCache.has(cacheKey)) return hashCache.get(cacheKey);
-  const value = await computeHash(password, salt);
-  hashCache.set(cacheKey, value);
-  return value;
-}
-
-async function computeHash(password, salt) {
-  const subtle = globalThis.crypto?.subtle;
-  if (subtle) {
-    const enc = new TextEncoder();
-    const key = await subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
-    const bits = await subtle.deriveBits(
-      { name: 'PBKDF2', salt: enc.encode(salt), iterations: 120000, hash: 'SHA-256' },
-      key,
-      256,
-    );
-    return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  // Node без WebCrypto в старых сборках: детерминированный fallback только для тестов.
-  const { createHash } = await import('node:crypto');
-  return createHash('sha256').update(`${salt}:${password}`).digest('hex');
+    (Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+  return (prefix || 'id') + '_' + random + idCounter;
 }
 
 /** Хранилище в памяти — для тестов и для окружений без localStorage. */
@@ -212,50 +140,60 @@ export function createMemoryStorage() {
   };
 }
 
-/** Демо-посты, чтобы лента не была пустой при первом запуске. */
+/** Демо-посты, чтобы лента не была пустой при первом запуске (mock). */
 const SEED_POSTS = [
   {
     categoryId: 'general',
-    author: 'Богдан',
+    author: 'Bogdan',
     hoursAgo: 1,
-    extraLike: true,
+    up: 3,
+    down: 0,
+    community: null,
     title: 'Добро пожаловать на ByteForge',
-    body: 'Это MVP форума: входим по никнейму, выбираем категорию и пишем посты. Пока данных немного — бэкенд в работе, поэтому всё хранится локально в браузере.',
+    body: 'Это MVP форума: входим по никнейму, выбираем категорию, голосуем и пишем посты. Все данные — в браузере, бэкенд можно посмотреть отдельно.',
     comments: ['Привет! Уже пробую писать посты.', 'Отлично, работает и с телефона.'],
   },
   {
     categoryId: 'tech',
-    author: 'Богдан',
+    author: 'Bogdan',
     hoursAgo: 6,
+    up: 5,
+    down: 1,
+    community: 'Java и JVM',
     title: 'Какую базу данных выбрать для форума',
     body: 'Смотрю в сторону PostgreSQL: нужны связи между пользователями, категориями и постами. У кого есть опыт с форумными нагрузками — подскажите, что взять?',
     comments: ['Для учебного объёма хватает и H2 в файловом режиме.'],
-    commentAuthor: 'Артём',
-    extraLike: true,
+    commentAuthor: 'Artem',
   },
   {
     categoryId: 'study',
-    author: 'Артём',
+    author: 'Artem',
     hoursAgo: 26,
+    up: 2,
+    down: 0,
+    community: null,
     title: 'Разбили работу над проектом на спринты',
     body: 'Первый спринт — прототип и каркас интерфейса, второй — API и база, третий — тесты и полировка. Ставьте реакции, если формат удобный.',
     comments: ['Формат удобный, главное — не тащить задачи между спринтами.'],
-    commentAuthor: 'Богдан',
+    commentAuthor: 'Bogdan',
   },
   {
     categoryId: 'offtop',
-    author: 'Артём',
+    author: 'Artem',
     hoursAgo: 50,
+    up: 0,
+    down: 0,
+    community: null,
     title: 'Во что играете между дедлайнами',
     body: 'Нужен проект на пару вечеров, чтобы разгрузить голову. Лучше кооператив, но можно и одиночный.',
   },
 ];
 
-/** Демо-сообщества. На бэкенде такого раздела пока нет (см. frontend/API.md). */
+/** Демо-сообщества. */
 const SEED_COMMUNITIES = [
-  { name: 'Java и JVM', description: 'Про Spring, Maven и всё, что крутится на виртуальной машине.', author: 'Богдан', hoursAgo: 30 },
-  { name: 'Вёрстка', description: 'CSS, доступность, адаптив без фреймворков.', author: 'Артём', hoursAgo: 8 },
-  { name: 'Учебные проекты', description: 'Помогаем друг другу с курсовыми и лабами.', author: 'Артём', hoursAgo: 54 },
+  { name: 'Java и JVM', description: 'Про Spring, Maven и всё, что крутится на виртуальной машине.', author: 'Bogdan', hoursAgo: 30 },
+  { name: 'Вёрстка', description: 'CSS, доступность, адаптив без фреймворков.', author: 'Artem', hoursAgo: 8 },
+  { name: 'Учебные проекты', description: 'Помогаем друг другу с курсовыми и лабами.', author: 'Artem', hoursAgo: 54 },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -265,69 +203,65 @@ const SEED_COMMUNITIES = [
 function createMockTransport({ storage, seed, delay }) {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  async function buildSeedDb() {
+  function buildSeedDb() {
     const now = Date.now();
     const users = [];
     const posts = [];
+    const comments = [];
+    const votes = [];
+    const communities = [];
+    const members = [];
 
-    for (const item of SEED_POSTS) {
-      let user = users.find((u) => u.username === item.author);
+    const ensureUser = (name) => {
+      let user = users.find((u) => u.username.toLowerCase() === name.toLowerCase());
       if (!user) {
-        user = { id: createId('user'), username: item.author, createdAt: new Date(now).toISOString() };
+        user = { id: createId('user'), username: name, bio: '', createdAt: new Date(now).toISOString() };
         users.push(user);
       }
-      posts.push({
+      return user;
+    };
+
+    for (const item of SEED_COMMUNITIES) {
+      const creator = ensureUser(item.author);
+      const community = {
+        id: createId('community'),
+        name: item.name,
+        description: item.description,
+        creatorId: creator.id,
+        creator: item.author,
+        createdAt: new Date(now - item.hoursAgo * 3600 * 1000).toISOString(),
+      };
+      communities.push(community);
+      members.push({ communityId: community.id, userId: creator.id });
+    }
+
+    for (const item of SEED_POSTS) {
+      const user = ensureUser(item.author);
+      const community = item.community ? communities.find((c) => c.name === item.community) : null;
+      const post = {
         id: createId('post'),
         title: item.title,
         body: item.body,
         categoryId: item.categoryId,
+        communityId: community ? community.id : null,
         authorId: user.id,
         author: user.username,
         createdAt: new Date(now - item.hoursAgo * 3600 * 1000).toISOString(),
-      });
-    }
-
-    // У всех сид-пользователей демо-пароль SEED_PASSWORD (см. подсказку на экране входа).
-    const seedHash = await hashPassword(SEED_PASSWORD);
-    for (const user of users) user.passwordHash = seedHash;
-
-    const comments = [];
-    const likes = [];
-    const communities = [];
-
-    for (const item of SEED_POSTS) {
-      const post = posts.find((candidate) => candidate.title === item.title);
-      if (!post) continue;
+      };
+      posts.push(post);
+      for (let i = 0; i < (item.up ?? 0); i += 1) votes.push({ postId: post.id, userId: 'seed_up_' + i + '_' + post.id, value: 1 });
+      for (let i = 0; i < (item.down ?? 0); i += 1) votes.push({ postId: post.id, userId: 'seed_down_' + i + '_' + post.id, value: -1 });
       for (const text of item.comments ?? []) {
-        const author = item.commentAuthor ?? 'Богдан';
-        let user = users.find((u) => u.username === author);
-        if (!user) {
-          user = { id: createId('user'), username: author, createdAt: new Date(now).toISOString() };
-          users.push(user);
-        }
+        const author = ensureUser(item.commentAuthor ?? 'Bogdan');
         comments.push({
           id: createId('comment'),
           postId: post.id,
           body: text,
-          authorId: user.id,
-          author: user.username,
-          createdAt: new Date(now - (item.commentHoursAgo ?? 0.5) * 3600 * 1000).toISOString(),
+          authorId: author.id,
+          author: author.username,
+          createdAt: new Date(now - 1800 * 1000).toISOString(),
         });
       }
-      likes.push({ postId: post.id, userId: `seed_${post.id}`, username: 'Богдан' });
-      if (item.extraLike) likes.push({ postId: post.id, userId: `seed2_${post.id}`, username: 'Гость' });
-    }
-
-    for (const item of SEED_COMMUNITIES) {
-      const creator = users.find((u) => u.username === item.author);
-      communities.push({
-        id: createId('community'),
-        name: item.name,
-        description: item.description,
-        creatorId: creator?.id ?? null,
-        creator: item.author,
-        createdAt: new Date(now - item.hoursAgo * 3600 * 1000).toISOString(),
-      });
     }
 
     return {
@@ -336,8 +270,9 @@ function createMockTransport({ storage, seed, delay }) {
       users,
       posts,
       comments,
-      likes,
+      votes,
       communities,
+      members,
     };
   }
 
@@ -345,7 +280,7 @@ function createMockTransport({ storage, seed, delay }) {
     storage.setItem(DB_KEY, JSON.stringify(db));
   }
 
-  async function loadDb() {
+  function loadDb() {
     const raw = storage.getItem(DB_KEY);
     if (raw) {
       try {
@@ -355,133 +290,174 @@ function createMockTransport({ storage, seed, delay }) {
           parsed.posts ??= [];
           parsed.categories ??= DEFAULT_CATEGORIES.map((category) => ({ ...category }));
           parsed.comments ??= [];
-          parsed.likes ??= [];
+          parsed.votes ??= [];
           parsed.communities ??= [];
+          parsed.members ??= [];
           return parsed;
         }
       } catch {
         /* повреждённые данные пересоздаём */
       }
     }
-    const fresh = seed ? await buildSeedDb() : {
-      version: DB_VERSION,
-      categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })),
-      users: [],
-      posts: [],
-      comments: [],
-      likes: [],
-      communities: [],
-    };
+    const fresh = seed
+      ? buildSeedDb()
+      : {
+          version: DB_VERSION,
+          categories: DEFAULT_CATEGORIES.map((category) => ({ ...category })),
+          users: [],
+          posts: [],
+          comments: [],
+          votes: [],
+          communities: [],
+          members: [],
+        };
     saveDb(fresh);
     return fresh;
   }
 
+  function scoreOf(db, postId) {
+    let up = 0;
+    let down = 0;
+    for (const vote of db.votes) {
+      if (vote.postId !== postId) continue;
+      if (vote.value === 1) up += 1;
+      else if (vote.value === -1) down += 1;
+    }
+    return { score: up - down, upvotes: up, downvotes: down };
+  }
+
+  function myVoteOf(db, postId, session) {
+    const id = session?.user?.id;
+    if (!id) return 0;
+    const vote = db.votes.find((item) => item.postId === postId && item.userId === id);
+    return vote ? vote.value : 0;
+  }
+
+  function enrichPost(db, post, session) {
+    const counts = scoreOf(db, post.id);
+    const community = post.communityId ? db.communities.find((c) => c.id === post.communityId) : null;
+    return {
+      ...post,
+      communityName: community ? community.name : null,
+      score: counts.score,
+      upvotes: counts.upvotes,
+      downvotes: counts.downvotes,
+      myVote: myVoteOf(db, post.id, session),
+      commentCount: db.comments.filter((comment) => comment.postId === post.id).length,
+    };
+  }
+
+  function communityView(db, community, session) {
+    const membership = db.members.filter((m) => m.communityId === community.id);
+    return {
+      ...community,
+      memberCount: membership.length,
+      postCount: db.posts.filter((post) => post.communityId === community.id).length,
+      isMember: Boolean(session?.user?.id) && membership.some((m) => m.userId === session.user.id),
+    };
+  }
+
   return {
-    async register(username, password) {
+    async login(username) {
       await sleep(delay);
-      const db = await loadDb();
+      const db = loadDb();
       const needle = username.toLowerCase();
-      if (db.users.some((u) => u.username.toLowerCase() === needle)) {
-        throw new ApiError('Такой никнейм уже занят', 409);
+      let user = db.users.find((u) => u.username.toLowerCase() === needle);
+      if (!user) {
+        user = { id: createId('user'), username, bio: '', createdAt: new Date().toISOString() };
+        db.users.push(user);
+        saveDb(db);
       }
-      // Открытый пароль не сохраняется даже в демо: только PBKDF2-хеш.
-      const user = {
-        id: createId('user'),
-        username,
-        passwordHash: await hashPassword(password),
-        createdAt: new Date().toISOString(),
-      };
-      db.users.push(user);
-      saveDb(db);
-      return { user: { id: user.id, username: user.username }, token: `mock.${user.id}` };
-    },
-
-    async login(username, password) {
-      await sleep(delay);
-      const db = await loadDb();
-      const needle = username.toLowerCase();
-      const user = db.users.find((u) => u.username.toLowerCase() === needle);
-
-      // Бэкенд: нет пользователя или у него нет пароля → 401 «Неверный никнейм или пароль».
-      if (!user || !user.passwordHash) throw new ApiError('Неверный никнейм или пароль', 401);
-
-      const hash = await hashPassword(password);
-      if (hash !== user.passwordHash) throw new ApiError('Неверный никнейм или пароль', 401);
-
-      return {
-        user: { id: user.id, username: user.username },
-        token: `mock.${user.id}`,
-      };
+      return { user: { ...user }, token: 'mock.' + user.id };
     },
 
     async listCategories() {
       await sleep(delay);
-      const db = await loadDb();
+      const db = loadDb();
       return db.categories.map((category) => ({
         ...category,
         postCount: db.posts.filter((post) => post.categoryId === category.id).length,
       }));
     },
 
-    async listPosts({ categoryId = null } = {}, session = null) {
+    async listPosts({ categoryId = null, communityId = null, sort = 'new' } = {}, session = null) {
       await sleep(delay);
-      const db = await loadDb();
-      const posts = categoryId ? db.posts.filter((post) => post.categoryId === categoryId) : db.posts;
-      return posts
-        .slice()
-        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-        .map((post) => enrichPost(db, post, session));
+      const db = loadDb();
+      let posts = db.posts;
+      if (categoryId) posts = posts.filter((post) => post.categoryId === categoryId);
+      if (communityId) posts = posts.filter((post) => post.communityId === communityId);
+      const enriched = posts.slice().map((post) => enrichPost(db, post, session));
+      enriched.sort((a, b) => {
+        if (sort === 'top' && b.score !== a.score) return b.score - a.score;
+        return new Date(b.createdAt) - new Date(a.createdAt);
+      });
+      return enriched;
     },
 
-    async createPost({ title, body, categoryId, author }) {
+    async createPost({ title, body, categoryId, communityId = null }, session) {
       await sleep(delay);
-      const db = await loadDb();
+      const db = loadDb();
       const category = db.categories.find((c) => c.id === categoryId);
-      if (!category) throw new ApiError('Такой категории не существует', 400);
-
+      if (!category) throw new ApiError('Такой категории не существует', 422);
+      if (communityId && !db.communities.some((c) => c.id === communityId)) {
+        throw new ApiError('Такого сообщества не существует', 422);
+      }
+      const user = db.users.find((u) => u.id === session?.user?.id) ?? db.users.find((u) => u.username === session?.user?.username);
       const post = {
         id: createId('post'),
         title,
         body,
         categoryId: category.id,
-        categoryTitle: category.title,
-        authorId: db.users.find((u) => u.username === author)?.id ?? null,
-        author,
+        communityId: communityId || null,
+        authorId: user?.id ?? null,
+        author: session.user.username,
         createdAt: new Date().toISOString(),
       };
-
       db.posts.push(post);
       saveDb(db);
-      return enrichPost(db, post, null);
+      return enrichPost(db, post, session);
     },
 
     async deletePost(postId, session) {
       await sleep(delay);
-      const db = await loadDb();
+      const db = loadDb();
       const index = db.posts.findIndex((post) => post.id === postId);
       if (index === -1) throw new ApiError('Пост не найден', 404);
-
       const post = db.posts[index];
-      if (post.author.toLowerCase() !== session.user.username.toLowerCase()) {
+      if (String(post.authorId) !== String(session?.user?.id)) {
         throw new ApiError('Можно удалять только свои посты', 403);
       }
-
       db.posts.splice(index, 1);
-      for (const comment of db.comments.filter((item) => item.postId === postId)) {
-        db.comments.splice(db.comments.indexOf(comment), 1);
-      }
-      for (const like of db.likes.filter((item) => item.postId === postId)) {
-        db.likes.splice(db.likes.indexOf(like), 1);
-      }
+      db.comments = db.comments.filter((item) => item.postId !== postId);
+      db.votes = db.votes.filter((item) => item.postId !== postId);
       saveDb(db);
       return { ok: true, id: postId };
     },
 
-    /* ---------- комментарии ---------- */
+    async votePost(postId, value, session) {
+      await sleep(delay);
+      const db = loadDb();
+      const post = db.posts.find((item) => item.id === postId);
+      if (!post) throw new ApiError('Пост не найден', 404);
+      if (![1, -1, 0].includes(value)) throw new ApiError('Недопустимое значение голоса', 422);
+      const userId = session.user.id;
+      const index = db.votes.findIndex((v) => v.postId === postId && v.userId === userId);
+      const existing = index === -1 ? null : db.votes[index];
+      if (value === 0 || (existing && existing.value === value)) {
+        if (index !== -1) db.votes.splice(index, 1);
+      } else if (existing) {
+        existing.value = value;
+      } else {
+        db.votes.push({ postId, userId, value });
+      }
+      saveDb(db);
+      return { ...scoreOf(db, postId), myVote: myVoteOf(db, postId, session) };
+    },
 
     async listComments(postId) {
       await sleep(delay);
-      const db = await loadDb();
+      const db = loadDb();
+      if (!db.posts.some((post) => post.id === postId)) throw new ApiError('Пост не найден', 404);
       return db.comments
         .filter((comment) => comment.postId === postId)
         .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
@@ -490,11 +466,10 @@ function createMockTransport({ storage, seed, delay }) {
 
     async createComment({ postId, body }, session) {
       await sleep(delay);
-      const db = await loadDb();
+      const db = loadDb();
       const post = db.posts.find((item) => item.id === postId);
       if (!post) throw new ApiError('Пост не найден', 404);
-
-      const author = db.users.find((u) => u.username === session.user.username);
+      const author = db.users.find((u) => u.id === session?.user?.id) ?? db.users.find((u) => u.username === session?.user?.username);
       const comment = {
         id: createId('comment'),
         postId,
@@ -510,10 +485,10 @@ function createMockTransport({ storage, seed, delay }) {
 
     async deleteComment(commentId, session) {
       await sleep(delay);
-      const db = await loadDb();
+      const db = loadDb();
       const index = db.comments.findIndex((comment) => comment.id === commentId);
       if (index === -1) throw new ApiError('Комментарий не найден', 404);
-      if (db.comments[index].author.toLowerCase() !== session.user.username.toLowerCase()) {
+      if (String(db.comments[index].authorId) !== String(session?.user?.id)) {
         throw new ApiError('Можно удалять только свои комментарии', 403);
       }
       db.comments.splice(index, 1);
@@ -521,86 +496,99 @@ function createMockTransport({ storage, seed, delay }) {
       return { ok: true, id: commentId };
     },
 
-    /* ---------- лайки ---------- */
-
-    async toggleLike(postId, session) {
+    async listCommunities(session = null) {
       await sleep(delay);
-      const db = await loadDb();
-      const post = db.posts.find((item) => item.id === postId);
-      if (!post) throw new ApiError('Пост не найден', 404);
-
-      const me = session.user.username;
-      const existing = db.likes.find(
-        (like) => like.postId === postId && like.username?.toLowerCase() === me.toLowerCase(),
-      );
-
-      if (existing) db.likes.splice(db.likes.indexOf(existing), 1);
-      else db.likes.push({ postId, userId: session.user.id ?? null, username: me });
-
-      saveDb(db);
-      return {
-        liked: !existing,
-        likeCount: db.likes.filter((like) => like.postId === postId).length,
-      };
-    },
-
-    /* ---------- сообщества ---------- */
-
-    async listCommunities() {
-      await sleep(delay);
-      const db = await loadDb();
+      const db = loadDb();
       return db.communities
         .slice()
         .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-        .map((community) => ({ ...community }));
+        .map((community) => communityView(db, community, session));
+    },
+
+    async getCommunity(id, session = null) {
+      await sleep(delay);
+      const db = loadDb();
+      const community = db.communities.find((c) => c.id === id);
+      if (!community) throw new ApiError('Сообщество не найдено', 404);
+      return communityView(db, community, session);
     },
 
     async createCommunity({ name, description }, session) {
       await sleep(delay);
-      const db = await loadDb();
-      const exists = db.communities.some(
-        (community) => community.name.toLowerCase() === name.toLowerCase(),
-      );
-      if (exists) throw new ApiError('Сообщество с таким названием уже существует', 409);
-
-      const creator = db.users.find((u) => u.username === session.user.username);
+      const db = loadDb();
+      if (db.communities.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+        throw new ApiError('Сообщество с таким названием уже существует', 409);
+      }
+      const user = db.users.find((u) => u.id === session?.user?.id);
       const community = {
         id: createId('community'),
         name,
         description,
-        creatorId: creator?.id ?? null,
+        creatorId: user?.id ?? null,
         creator: session.user.username,
         createdAt: new Date().toISOString(),
       };
       db.communities.push(community);
+      if (user) db.members.push({ communityId: community.id, userId: user.id });
       saveDb(db);
-      return { ...community };
+      return communityView(db, community, session);
+    },
+
+    async joinCommunity(id, session) {
+      await sleep(delay);
+      const db = loadDb();
+      const community = db.communities.find((c) => c.id === id);
+      if (!community) throw new ApiError('Сообщество не найдено', 404);
+      const userId = session.user.id;
+      if (!db.members.some((m) => m.communityId === id && m.userId === userId)) {
+        db.members.push({ communityId: id, userId });
+        saveDb(db);
+      }
+      return communityView(db, community, session);
+    },
+
+    async leaveCommunity(id, session) {
+      await sleep(delay);
+      const db = loadDb();
+      const community = db.communities.find((c) => c.id === id);
+      if (!community) throw new ApiError('Сообщество не найдено', 404);
+      db.members = db.members.filter((m) => !(m.communityId === id && m.userId === session.user.id));
+      saveDb(db);
+      return communityView(db, community, session);
+    },
+
+    async getProfile(session) {
+      await sleep(delay);
+      const db = loadDb();
+      const userId = session.user.id;
+      const user = db.users.find((u) => u.id === userId);
+      const mine = db.posts
+        .filter((post) => post.authorId === userId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .map((post) => enrichPost(db, post, session));
+      return {
+        user: user ? { ...user } : { id: userId, username: session.user.username, bio: '', createdAt: null },
+        postCount: mine.length,
+        commentCount: db.comments.filter((comment) => comment.authorId === userId).length,
+        posts: mine,
+      };
     },
   };
 }
 
-/** Добавляет к посту счётчик комментариев и данные лайков. */
-function enrichPost(db, post) {
-  return {
-    ...post,
-    likeCount: db.likes.filter((like) => like.postId === post.id).length,
-    commentCount: db.comments.filter((comment) => comment.postId === post.id).length,
-  };
-}
-
 /* ------------------------------------------------------------------ */
-/* REST-транспорт (реальный бэкенд)                                     */
+/* REST-транспорт (реальный бэкенд)                                    */
 /* ------------------------------------------------------------------ */
 
 function createRestTransport({ baseUrl }) {
   async function request(path, { method = 'GET', body, session } = {}) {
     const headers = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+    if (session?.token) headers.Authorization = 'Bearer ' + session.token;
 
     let response;
     try {
-      response = await fetch(`${baseUrl}${path}`, {
+      response = await fetch(baseUrl + path, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -611,41 +599,41 @@ function createRestTransport({ baseUrl }) {
 
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      throw new ApiError(payload?.message ?? `Ошибка сервера (${response.status})`, response.status);
+      throw new ApiError(payload?.message ?? 'Ошибка сервера (' + response.status + ')', response.status);
     }
     return payload;
   }
 
+  const qs = (params) => {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== null && value !== undefined && value !== '') search.set(key, value);
+    }
+    const text = search.toString();
+    return text ? '?' + text : '';
+  };
+
   return {
-    register: (username, password) =>
-      request('/auth/register', { method: 'POST', body: { username, password } }),
-    login: (username, password) =>
-      request('/auth/login', { method: 'POST', body: { username, password } }),
+    login: (username) => request('/auth/login', { method: 'POST', body: { username } }),
     listCategories: () => request('/categories'),
-    listPosts: ({ categoryId = null } = {}) =>
-      request(categoryId ? `/posts?categoryId=${encodeURIComponent(categoryId)}` : '/posts'),
-    createPost: ({ title, body, categoryId }, session) =>
-      request('/posts', { method: 'POST', body: { title, body, categoryId }, session }),
-    deletePost: (postId, session) =>
-      request(`/posts/${encodeURIComponent(postId)}`, { method: 'DELETE', session }),
-
-    /* Расширения: маршруты, которых ждём от бэкенда (описаны в frontend/API.md).
-       Пока их нет, вызывать их можно только включив EXTENSIONS в config.js. */
-
-    listComments: (postId) => request(`/posts/${encodeURIComponent(postId)}/comments`),
+    listPosts: ({ categoryId = null, communityId = null, sort = 'new' } = {}, session = null) =>
+      request('/posts' + qs({ categoryId, communityId, sort }), { session }),
+    createPost: ({ title, body, categoryId, communityId }, session) =>
+      request('/posts', { method: 'POST', body: { title, body, categoryId, communityId: communityId || null }, session }),
+    deletePost: (postId, session) => request('/posts/' + encodeURIComponent(postId), { method: 'DELETE', session }),
+    votePost: (postId, value, session) =>
+      request('/posts/' + encodeURIComponent(postId) + '/vote', { method: 'POST', body: { value }, session }),
+    listComments: (postId) => request('/posts/' + encodeURIComponent(postId) + '/comments'),
     createComment: ({ postId, body }, session) =>
-      request(`/posts/${encodeURIComponent(postId)}/comments`, {
-        method: 'POST',
-        body: { body },
-        session,
-      }),
-    deleteComment: (commentId, session) =>
-      request(`/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE', session }),
-    toggleLike: (postId, session) =>
-      request(`/posts/${encodeURIComponent(postId)}/like`, { method: 'POST', session }),
-    listCommunities: () => request('/communities'),
+      request('/posts/' + encodeURIComponent(postId) + '/comments', { method: 'POST', body: { body }, session }),
+    deleteComment: (commentId, session) => request('/comments/' + encodeURIComponent(commentId), { method: 'DELETE', session }),
+    listCommunities: (session = null) => request('/communities', { session }),
+    getCommunity: (id, session = null) => request('/communities/' + encodeURIComponent(id), { session }),
     createCommunity: ({ name, description }, session) =>
       request('/communities', { method: 'POST', body: { name, description }, session }),
+    joinCommunity: (id, session) => request('/communities/' + encodeURIComponent(id) + '/join', { method: 'POST', session }),
+    leaveCommunity: (id, session) => request('/communities/' + encodeURIComponent(id) + '/leave', { method: 'POST', session }),
+    getProfile: (session) => request('/profile', { session }),
   };
 }
 
@@ -656,7 +644,7 @@ function createRestTransport({ baseUrl }) {
 /**
  * Создаёт клиент API.
  * @param {object} [options]
- * @param {'mock'|'rest'} [options.mode='mock'] режим работы
+ * @param {'mock'|'rest'} [options.mode='rest'] режим работы
  * @param {string} [options.baseUrl=''] база REST API, например http://localhost:3000/api
  * @param {Storage} [options.storage] хранилище для мок-режима
  * @param {boolean} [options.seed=true] наполнять ли мок демо-постами
@@ -664,12 +652,12 @@ function createRestTransport({ baseUrl }) {
  */
 export function createApi(options = {}) {
   const {
-    mode = 'mock',
+    mode = 'rest',
     baseUrl = '',
     storage = globalThis.localStorage,
     seed = true,
     delay = 180,
-    extensions = mode === 'mock',
+    extensions = true,
   } = options;
 
   if (mode === 'mock' && !storage) {
@@ -677,30 +665,15 @@ export function createApi(options = {}) {
   }
 
   const transport =
-    mode === 'rest'
-      ? createRestTransport({ baseUrl })
-      : createMockTransport({ storage, seed, delay });
-
-  /** Возможности, которых нет на сервере, честно сообщают об этом. */
-  const needsExtension = (what) => {
-    if (extensions) return;
-    throw unavailable(what);
-  };
+    mode === 'rest' ? createRestTransport({ baseUrl }) : createMockTransport({ storage, seed, delay });
 
   return {
     mode,
-
-    /** Доступны ли комментарии, лайки и сообщества в текущей конфигурации. */
     extensions,
 
-    /** Регистрация: никнейм + пароль (пароль на сервер уходит, в localStorage не попадает). */
-    async register({ username, password } = {}) {
-      return transport.register(validateUsername(username), validatePassword(password));
-    },
-
-    /** Вход: никнейм + пароль. */
-    async login({ username, password } = {}) {
-      return transport.login(validateUsername(username), validatePassword(password));
+    /** Вход по никнейму: если пользователя нет — аккаунт создаётся автоматически. */
+    async login(input = {}) {
+      return transport.login(validateUsername(input.username));
     },
 
     async listCategories() {
@@ -708,17 +681,24 @@ export function createApi(options = {}) {
     },
 
     async listPosts(params = {}, session = null) {
-      return transport.listPosts({ categoryId: params.categoryId ?? null }, session);
+      return transport.listPosts(
+        {
+          categoryId: params.categoryId ?? null,
+          communityId: params.communityId ?? null,
+          sort: params.sort === 'top' ? 'top' : 'new',
+        },
+        session,
+      );
     },
 
     async createPost(input = {}, session) {
-      const author = requireSession(session);
+      requireSession(session);
       return transport.createPost(
         {
           title: validateTitle(input.title),
           body: validateBody(input.body),
           categoryId: input.categoryId ?? null,
-          author,
+          communityId: input.communityId ?? null,
         },
         session,
       );
@@ -730,57 +710,60 @@ export function createApi(options = {}) {
       return transport.deletePost(postId, session);
     },
 
-    /* ---------- комментарии ---------- */
+    async votePost(postId, value, session) {
+      requireSession(session);
+      if (!postId) throw new ApiError('Не указан пост', 400);
+      const normalized = value === 1 || value === -1 ? value : 0;
+      return transport.votePost(postId, normalized, session);
+    },
 
     async listComments(postId) {
-      needsExtension('Комментарии');
       if (!postId) throw new ApiError('Не указан пост', 400);
       return transport.listComments(postId);
     },
 
     async createComment(input = {}, session) {
-      needsExtension('Комментарии');
       requireSession(session);
       if (!input.postId) throw new ApiError('Не указан пост', 400);
-      return transport.createComment(
-        { postId: input.postId, body: validateComment(input.body) },
-        session,
-      );
+      return transport.createComment({ postId: input.postId, body: validateComment(input.body) }, session);
     },
 
     async deleteComment(commentId, session) {
-      needsExtension('Комментарии');
       requireSession(session);
       if (!commentId) throw new ApiError('Не указан комментарий', 400);
       return transport.deleteComment(commentId, session);
     },
 
-    /* ---------- лайки ---------- */
-
-    async toggleLike(postId, session) {
-      needsExtension('Лайки');
-      requireSession(session);
-      if (!postId) throw new ApiError('Не указан пост', 400);
-      return transport.toggleLike(postId, session);
+    async listCommunities(session = null) {
+      return transport.listCommunities(session);
     },
 
-    /* ---------- сообщества ---------- */
-
-    async listCommunities() {
-      needsExtension('Сообщества');
-      return transport.listCommunities();
+    async getCommunity(id, session = null) {
+      if (!id) throw new ApiError('Не указано сообщество', 400);
+      return transport.getCommunity(id, session);
     },
 
     async createCommunity(input = {}, session) {
-      needsExtension('Сообщества');
       requireSession(session);
       return transport.createCommunity(
-        {
-          name: validateCommunityName(input.name),
-          description: validateCommunityDescription(input.description),
-        },
+        { name: validateCommunityName(input.name), description: validateCommunityDescription(input.description) },
         session,
       );
+    },
+
+    async joinCommunity(id, session) {
+      requireSession(session);
+      return transport.joinCommunity(id, session);
+    },
+
+    async leaveCommunity(id, session) {
+      requireSession(session);
+      return transport.leaveCommunity(id, session);
+    },
+
+    async getProfile(session) {
+      requireSession(session);
+      return transport.getProfile(session);
     },
   };
 }

@@ -2,11 +2,12 @@
  * Точка входа фронтенда ByteForge.
  *
  * Экраны (hash-роутинг):
- *   #/login                — вход по никнейму
- *   #/forum                — лента постов + форма создания поста
- *   #/post/<id>            — пост целиком, комментарии, лайк
+ *   #/login                — вход по никнейму (без пароля)
+ *   #/forum                — лента постов, фильтр по категориям, сортировка, реклама
+ *   #/post/<id>            — пост целиком, голосование, комментарии
  *   #/communities          — список сообществ + создание
- *   #/profile              — профиль текущего пользователя
+ *   #/community/<id>       — страница сообщества с его постами
+ *   #/profile              — профиль: никнейм, дата регистрации, счётчики, свои посты
  *
  * Слои:
  *   api.js   — данные (mock / HTTP)
@@ -24,7 +25,7 @@ const api = createApi({
   mode: CONFIG.API_MODE,
   baseUrl: CONFIG.API_BASE_URL,
   delay: CONFIG.MOCK_DELAY,
-  extensions: CONFIG.API_MODE === 'mock' ? true : CONFIG.EXTENSIONS,
+  extensions: CONFIG.EXTENSIONS,
 });
 
 const store = createStore();
@@ -34,9 +35,7 @@ const dom = {
   forumView: document.getElementById('forum-view'),
   loginForm: document.getElementById('login-form'),
   loginInput: document.getElementById('login-username'),
-  passwordInput: document.getElementById('login-password'),
   loginSubmit: document.getElementById('login-submit'),
-  authTabs: document.getElementById('auth-tabs'),
   authHint: document.getElementById('auth-hint'),
   loginError: document.getElementById('login-error'),
   logoutBtn: document.getElementById('logout-btn'),
@@ -47,18 +46,31 @@ const dom = {
   feed: document.getElementById('feed'),
   feedTitle: document.getElementById('feed-title'),
   feedCount: document.getElementById('feed-count'),
+  sortToggle: document.getElementById('sort-toggle'),
+  composerModal: document.getElementById('composer-modal'),
+  composerClose: document.getElementById('composer-close'),
+  composerCancel: document.getElementById('composer-cancel'),
   composer: document.getElementById('composer'),
-  composerAvatar: document.getElementById('composer-avatar'),
   composerCategory: document.getElementById('composer-category'),
+  composerCommunity: document.getElementById('composer-community'),
   composerTitle: document.getElementById('composer-title'),
   composerBody: document.getElementById('composer-body'),
   composerCounter: document.getElementById('composer-counter'),
   composerError: document.getElementById('composer-error'),
   composerSubmit: document.getElementById('composer-submit'),
   feedView: document.getElementById('feed-view'),
+  feedToolbar: document.querySelector('.feed-toolbar'),
   postView: document.getElementById('post-view'),
   communitiesView: document.getElementById('communities-view'),
   profileView: document.getElementById('profile-view'),
+  confirmModal: document.getElementById('confirm-modal'),
+  confirmTitle: document.getElementById('confirm-title'),
+  confirmText: document.getElementById('confirm-text'),
+  confirmOk: document.getElementById('confirm-ok'),
+  confirmCancel: document.getElementById('confirm-cancel'),
+  newPostFab: document.getElementById('new-post-fab'),
+  adTop: document.getElementById('ad-top'),
+  adSidebar: document.getElementById('ad-sidebar'),
   modeBanner: document.getElementById('mode-banner'),
   toast: document.getElementById('toast'),
 };
@@ -66,8 +78,12 @@ const dom = {
 /** Защита от гонок: ответы устаревших запросов не перерисовывают экран. */
 let renderToken = 0;
 let toastTimer = null;
-/** 'login' | 'register' — что делает форма входа. */
-let authMode = 'login';
+/** 'new' | 'top' — сортировка ленты. */
+let sortMode = 'new';
+/** Кэш сообществ для селектов и списков. */
+let communitiesCache = [];
+/** Какое сообщество открыто фильтром в composer (null — без сообщества). */
+let composerCommunityId = null;
 
 /* ------------------------------------------------------------------ */
 /* Вспомогательные функции UI                                          */
@@ -94,26 +110,82 @@ function initials(name) {
 }
 
 function avatarNode(name, size = '') {
-  return el('span', { class: `avatar ${size}`.trim(), 'aria-hidden': 'true' }, initials(name));
+  return el('span', { class: ('avatar ' + size).trim(), 'aria-hidden': 'true' }, initials(name));
 }
 
 function myName() {
   return store.state.session?.user?.username ?? '';
 }
 
-function isMine(author) {
+function myId() {
+  return store.state.session?.user?.id ?? null;
+}
+
+function isMine(author, authorId) {
+  if (authorId && myId()) return String(authorId) === String(myId());
   return Boolean(author) && author.toLowerCase() === myName().toLowerCase();
 }
 
-/** Плашка «серверный API ещё не готов» для расширений. */
-function pendingApiNote(what, routes) {
+/** Абсолютная дата/время: «16 дек 2026, 14:05». */
+function formatDate(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/* ---------- Рекламный баннер (переиспользуемый компонент) ---------- */
+
+/**
+ * AdBanner — заглушка рекламы. Легко заменить на реальный блок.
+ * @param {{ variant?: 'top'|'sidebar'|'feed' }} options
+ */
+function AdBanner({ variant = 'feed' } = {}) {
   return el(
-    'p',
-    { class: 'comments__hint' },
-    `${what}: в интерфейсе всё готово, но бэкенд этих маршрутов пока не имеет (${routes}). `,
-    'Демо можно посмотреть в режиме mock: добавьте к адресу ?api=mock.',
+    'div',
+    { class: 'ad ad--' + variant, role: 'complementary', 'aria-label': 'Рекламное место' },
+    el('span', { class: 'ad__label' }, 'Реклама'),
+    el('span', { class: 'ad__text' }, 'Здесь может быть ваша реклама'),
+    el('span', { class: 'ad__hint muted' }, 'Место под баннер партнёра'),
   );
 }
+
+function renderAds() {
+  clear(dom.adTop);
+  dom.adTop.append(AdBanner({ variant: 'top' }));
+  clear(dom.adSidebar);
+  dom.adSidebar.append(AdBanner({ variant: 'sidebar' }));
+}
+
+/* ---------- Модальное окно подтверждения ---------- */
+
+let confirmResolver = null;
+
+function confirmDialog({ title = 'Удалить?', text = 'Действие нельзя отменить.', okLabel = 'Удалить' } = {}) {
+  dom.confirmTitle.textContent = title;
+  dom.confirmText.textContent = text;
+  dom.confirmOk.textContent = okLabel;
+  dom.confirmModal.hidden = false;
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+  });
+}
+
+function closeConfirm(result) {
+  dom.confirmModal.hidden = true;
+  const resolver = confirmResolver;
+  confirmResolver = null;
+  if (resolver) resolver(result);
+}
+
+dom.confirmOk.addEventListener('click', () => closeConfirm(true));
+dom.confirmCancel.addEventListener('click', () => closeConfirm(false));
+dom.confirmModal.querySelector('.modal__backdrop').addEventListener('click', () => closeConfirm(false));
 
 /* ------------------------------------------------------------------ */
 /* Роутинг                                                             */
@@ -127,15 +199,17 @@ function parseRoute() {
 }
 
 function navigate(route) {
-  const target = `#/${route}`;
+  const target = '#/' + route;
   if (location.hash === target) render();
   else location.hash = target;
 }
 
 function setActiveNav(screen) {
+  const map = { forum: 'forum', post: 'forum', communities: 'communities', community: 'communities', profile: 'profile' };
+  const active = map[screen] ?? screen;
   for (const link of dom.nav.querySelectorAll('.nav__link')) {
     const target = link.getAttribute('href').replace('#/', '');
-    if (target === screen) link.setAttribute('aria-current', 'page');
+    if (target === active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
 }
@@ -156,9 +230,7 @@ async function render() {
   dom.authView.hidden = true;
   dom.forumView.hidden = false;
   dom.modeBanner.hidden = api.mode !== 'mock';
-  if (api.mode === 'mock') {
-    dom.modeBanner.textContent = 'Демо-режим: данные в браузере (mock)';
-  }
+  if (api.mode === 'mock') dom.modeBanner.textContent = 'Демо-режим: данные в браузере (mock)';
 
   renderCurrentUser();
   setActiveNav(screen);
@@ -169,23 +241,29 @@ async function render() {
 
   const token = ++renderToken;
 
-  // Категории нужны на любом экране: селект в форме поста и подписи у карточек.
-  if (!store.state.categories.length) {
-    try {
+  try {
+    if (!store.state.categories.length) {
       const loaded = await api.listCategories();
       if (token === renderToken) {
         store.setCategories(loaded);
         renderCategories();
       }
-    } catch {
-      /* ошибку покажет сам экран */
     }
+  } catch {
+    /* ошибку покажет сам экран */
   }
 
   if (screen === 'post' && param) {
     dom.postView.hidden = false;
     document.title = 'Пост — ByteForge';
     await renderPostDetail(param, token);
+    return;
+  }
+
+  if (screen === 'community' && param) {
+    dom.feedView.hidden = false;
+    document.title = 'Сообщество — ByteForge';
+    await renderCommunityPage(param, token);
     return;
   }
 
@@ -204,6 +282,7 @@ async function render() {
   }
 
   dom.feedView.hidden = false;
+  removeCommunityHero();
   document.title = 'ByteForge — форум';
   await renderFeed(token);
 }
@@ -211,67 +290,29 @@ async function render() {
 function renderCurrentUser() {
   const username = myName();
   dom.userName.textContent = username;
-  for (const node of [dom.userAvatar, dom.composerAvatar]) {
-    if (node) node.textContent = initials(username);
-  }
+  if (dom.userAvatar) dom.userAvatar.textContent = initials(username);
 }
 
 /* ------------------------------------------------------------------ */
 /* Экран входа                                                         */
 /* ------------------------------------------------------------------ */
 
-/** Переключает форму между входом и регистрацией. */
-function setAuthMode(mode) {
-  authMode = mode === 'register' ? 'register' : 'login';
-  const isRegister = authMode === 'register';
-
-  for (const tab of dom.authTabs.querySelectorAll('.tab')) {
-    tab.setAttribute('aria-selected', String(tab.dataset.mode === authMode));
-  }
-
-  dom.loginSubmit.textContent = isRegister ? 'Зарегистрироваться' : 'Войти';
-  dom.passwordInput.setAttribute('autocomplete', isRegister ? 'new-password' : 'current-password');
-  dom.authHint.textContent = isRegister
-    ? 'Пароль должен содержать от 8 до 128 символов. На сервере он хранится только в виде хеша.'
-    : 'Нет аккаунта? Нажмите «Регистрация» — пароль хранится только на сервере в виде хеша.';
-  showError(dom.loginError, null);
-  dom.loginInput.focus();
-}
-
-// Обработчик на каждой вкладке: не зависит от всплытия события.
-for (const tab of dom.authTabs.querySelectorAll('.tab')) {
-  tab.addEventListener('click', () => setAuthMode(tab.dataset.mode));
-}
-
 dom.loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   showError(dom.loginError, null);
 
-  const credentials = { username: dom.loginInput.value, password: dom.passwordInput.value };
   dom.loginSubmit.disabled = true;
   const label = dom.loginSubmit.textContent;
-  dom.loginSubmit.textContent = authMode === 'register' ? 'Создаём…' : 'Входим…';
+  dom.loginSubmit.textContent = 'Входим…';
 
   try {
-    const session =
-      authMode === 'register'
-        ? await api.register(credentials)
-        : await api.login(credentials);
-
+    const session = await api.login({ username: dom.loginInput.value });
     store.setSession(session);
     dom.loginInput.value = '';
-    dom.passwordInput.value = '';
-    toast(
-      authMode === 'register'
-        ? `Аккаунт ${session.user.username} создан`
-        : `Привет, ${session.user.username}`,
-    );
-    setAuthMode('login');
+    toast('Привет, ' + session.user.username);
     navigate('forum');
   } catch (error) {
     showError(dom.loginError, error.message);
-    // при неверном пароле удобнее сразу поставить курсор в поле пароля
-    if (error.status === 401) dom.passwordInput.select();
   } finally {
     dom.loginSubmit.disabled = false;
     dom.loginSubmit.textContent = label;
@@ -280,7 +321,6 @@ dom.loginForm.addEventListener('submit', async (event) => {
 
 dom.logoutBtn.addEventListener('click', () => {
   store.logout();
-  setAuthMode('login');
   history.replaceState(null, '', '#/login');
   render();
   toast('Вы вышли из аккаунта');
@@ -330,19 +370,23 @@ function renderCategories() {
   clear(dom.composerCategory);
   for (const category of categories) {
     dom.composerCategory.append(
-      el('option', { value: category.id }, `${category.title} — ${category.description ?? ''}`.trim()),
+      el('option', { value: category.id }, (category.title + ' — ' + (category.description ?? '')).trim()),
     );
   }
   const fallback = activeCategory !== 'all' ? activeCategory : previous;
-  if (fallback && categories.some((c) => c.id === fallback)) {
-    dom.composerCategory.value = fallback;
-  }
+  if (fallback && categories.some((c) => c.id === fallback)) dom.composerCategory.value = fallback;
 }
 
 function selectCategory(categoryId) {
   store.setActiveCategory(categoryId);
   renderCategories();
-  renderPosts();
+  const route = parseRoute();
+  if (route.screen === 'forum') {
+    removeCommunityHero();
+    renderFeed(renderToken);
+  } else {
+    navigate('forum');
+  }
 }
 
 async function ensureCategories() {
@@ -362,7 +406,11 @@ async function renderFeed(token) {
     await ensureCategories();
     if (token !== renderToken) return;
 
-    const posts = await api.listPosts({}, store.state.session);
+    const { activeCategory } = store.state;
+    const posts = await api.listPosts(
+      { categoryId: activeCategory === 'all' ? null : activeCategory, sort: sortMode },
+      store.state.session,
+    );
     if (token !== renderToken) return;
 
     store.setPosts(posts);
@@ -386,23 +434,15 @@ function renderFeedError(error) {
         ? el(
             'p',
             { class: 'comments__hint' },
-            'Бэкенд должен быть запущен на ',
-            CONFIG.API_BASE_URL,
-            '. Без сервера можно открыть демо: добавьте к адресу ?api=mock.',
+            'Бэкенд должен быть запущен на ' + CONFIG.API_BASE_URL + '. Без сервера откройте демо: добавьте к адресу ?api=mock.',
           )
         : null,
     ),
   );
 }
 
-function visiblePosts() {
-  const { posts, activeCategory } = store.state;
-  return activeCategory === 'all' ? posts : posts.filter((post) => post.categoryId === activeCategory);
-}
-
 function renderPosts() {
-  const { categories, activeCategory } = store.state;
-  const posts = visiblePosts();
+  const { categories, activeCategory, posts } = store.state;
   const category = categories.find((c) => c.id === activeCategory);
 
   dom.feedTitle.textContent = category ? category.title : 'Все посты';
@@ -416,51 +456,56 @@ function renderPosts() {
         'div',
         { class: 'card state' },
         el('p', { class: 'state__title' }, 'Здесь пока пусто'),
-        el(
-          'p',
-          {},
-          category ? `В категории «${category.title}» ещё нет постов.` : 'Напишите первый пост выше.',
-        ),
+        el('p', {}, category ? 'В категории «' + category.title + '» ещё нет постов.' : 'Напишите первый пост — кнопка «Новый пост» внизу справа.'),
       ),
     );
     return;
   }
 
-  for (const post of posts) {
+  posts.forEach((post, index) => {
     dom.feed.append(postCard(post));
-  }
+    // Рекламный баннер внутри ленты — после каждого 5-го поста.
+    if ((index + 1) % 5 === 0 && index !== posts.length - 1) {
+      dom.feed.append(AdBanner({ variant: 'feed' }));
+    }
+  });
+}
+
+/** Общий блок «шапки» карточки поста. */
+function postHead(post) {
+  const { categories } = store.state;
+  const categoryTitle = categories.find((c) => c.id === post.categoryId)?.title ?? '';
+  return el(
+    'div',
+    { class: 'post__head' },
+    avatarNode(post.author, 'avatar--sm'),
+    el('span', { class: 'post__author' }, post.author),
+    el('span', { 'aria-hidden': 'true' }, '·'),
+    el('time', { datetime: post.createdAt, title: formatDate(post.createdAt) }, timeAgo(post.createdAt)),
+    categoryTitle ? el('span', { class: 'badge' }, categoryTitle) : null,
+    post.communityId
+      ? el(
+          'a',
+          { class: 'badge badge--community', href: '#/community/' + encodeURIComponent(post.communityId) },
+          post.communityName ?? 'Сообщество',
+        )
+      : null,
+  );
 }
 
 /** Карточка поста в ленте. */
 function postCard(post) {
-  const { categories } = store.state;
-  const categoryTitle = categories.find((c) => c.id === post.categoryId)?.title ?? post.categoryTitle ?? '';
-
-  const actions = el('div', { class: 'post__actions' }, likeButton(post));
-  actions.append(commentCounter(post));
+  const actions = el('div', { class: 'post__actions' }, voteBox(post), commentCounter(post));
   actions.append(
-    el(
-      'a',
-      { class: 'post__open', href: `#/post/${encodeURIComponent(post.id)}` },
-      'Открыть →',
-    ),
+    el('a', { class: 'post__open', href: '#/post/' + encodeURIComponent(post.id) }, 'Открыть →'),
   );
-
-  if (isMine(post.author)) actions.append(deletePostButton(post));
+  if (isMine(post.author, post.authorId)) actions.append(deletePostButton(post));
 
   return el(
     'article',
     { class: 'card post' },
-    el(
-      'div',
-      { class: 'post__head' },
-      avatarNode(post.author, 'avatar--sm'),
-      el('span', { class: 'post__author' }, post.author),
-      el('span', { 'aria-hidden': 'true' }, '·'),
-      el('time', { datetime: post.createdAt }, timeAgo(post.createdAt)),
-      categoryTitle ? el('span', { class: 'badge' }, categoryTitle) : null,
-    ),
-    el('h3', { class: 'post__title' }, post.title),
+    postHead(post),
+    el('h3', { class: 'post__title' }, el('a', { href: '#/post/' + encodeURIComponent(post.id) }, post.title)),
     el('p', { class: 'post__body' }, post.body),
     actions,
   );
@@ -469,92 +514,76 @@ function postCard(post) {
 function commentCounter(post) {
   return el(
     'a',
-    { class: 'action', href: `#/post/${encodeURIComponent(post.id)}` },
+    { class: 'action', href: '#/post/' + encodeURIComponent(post.id), 'aria-label': 'Комментарии' },
     icon('comment'),
-    `${post.commentCount ?? 0}`,
+    String(post.commentCount ?? 0),
   );
 }
 
-/** Кнопка лайка: единственный источник истины — ответ сервера. */
-function likeButton(post) {
-  const button = el(
-    'button',
-    {
-      class: 'action',
-      type: 'button',
-      'aria-pressed': String(Boolean(post.likedByMe)),
-      'aria-label': 'Поставить или убрать лайк',
-      title: api.extensions ? 'Поставить или убрать лайк' : 'Лайки: серверный API ещё не готов',
-    },
-    icon('heart'),
-  );
-  const label = el('span', {}, String(post.likeCount ?? 0));
-  button.append(label);
+/** Блок голосования (upvote / downvote). Источник истины — ответ сервера. */
+function voteBox(post) {
+  const scoreEl = el('span', { class: 'vote__score', 'aria-live': 'polite' }, String(post.score ?? 0));
+  const upBtn = el('button', { class: 'vote__btn', type: 'button', 'aria-label': 'Голос за', title: 'Голос за' }, icon('up'));
+  const downBtn = el('button', { class: 'vote__btn', type: 'button', 'aria-label': 'Голос против', title: 'Голос против' }, icon('down'));
 
-  if (!api.extensions) {
-    button.disabled = true;
-    return button;
-  }
+  const apply = (state) => {
+    post.score = Number(state.score ?? 0);
+    post.upvotes = Number(state.upvotes ?? 0);
+    post.downvotes = Number(state.downvotes ?? 0);
+    post.myVote = Number(state.myVote ?? 0);
+    scoreEl.textContent = String(post.score);
+    upBtn.setAttribute('aria-pressed', String(post.myVote === 1));
+    downBtn.setAttribute('aria-pressed', String(post.myVote === -1));
+    const inStore = store.state.posts.find((item) => item.id === post.id);
+    if (inStore && inStore !== post) Object.assign(inStore, { score: post.score, upvotes: post.upvotes, downvotes: post.downvotes, myVote: post.myVote });
+  };
 
-  button.addEventListener('click', async () => {
-    button.disabled = true;
+  apply(post);
+
+  const send = async (value) => {
+    upBtn.disabled = true;
+    downBtn.disabled = true;
     try {
-      // Источник истины — ответ сервера: { liked, likeCount }.
-      const result = await api.toggleLike(post.id, store.state.session);
-      const likeCount = Number(result.likeCount ?? 0);
-      const liked = Boolean(result.liked);
-
-      post.likeCount = likeCount;
-      post.likedByMe = liked;
-      label.textContent = String(likeCount);
-      button.setAttribute('aria-pressed', String(liked));
-      button.setAttribute('aria-label', liked ? 'Убрать лайк' : 'Поставить лайк');
-
-      const inStore = store.state.posts.find((item) => item.id === post.id);
-      if (inStore) Object.assign(inStore, { likeCount, likedByMe: liked });
+      const result = await api.votePost(post.id, value, store.state.session);
+      apply(result);
     } catch (error) {
       toast(error.message, { error: true });
     } finally {
-      button.disabled = false;
+      upBtn.disabled = false;
+      downBtn.disabled = false;
     }
-  });
+  };
 
-  return button;
+  upBtn.addEventListener('click', () => send(post.myVote === 1 ? 0 : 1));
+  downBtn.addEventListener('click', () => send(post.myVote === -1 ? 0 : -1));
+
+  return el('div', { class: 'vote' }, upBtn, scoreEl, downBtn);
 }
 
 function deletePostButton(post, { onDeleted } = {}) {
-  const button = el('button', { class: 'action', type: 'button', 'data-armed': 'false' }, icon('trash'));
-  const label = el('span', {}, 'Удалить');
-  button.append(label);
-  let armed = false;
-
+  const button = el('button', { class: 'action action--danger', type: 'button' }, icon('trash'), el('span', {}, 'Удалить'));
   button.addEventListener('click', async () => {
-    if (!armed) {
-      armed = true;
-      button.dataset.armed = 'true';
-      label.textContent = 'Точно удалить?';
-      setTimeout(() => {
-        armed = false;
-        button.dataset.armed = 'false';
-        label.textContent = 'Удалить';
-      }, 3500);
-      return;
-    }
-
+    const ok = await confirmDialog({
+      title: 'Удалить пост?',
+      text: 'Пост, его комментарии и голоса будут удалены безвозвратно.',
+    });
+    if (!ok) return;
     button.disabled = true;
     try {
       await api.deletePost(post.id, store.state.session);
       store.setPosts(store.state.posts.filter((item) => item.id !== post.id));
-      await refreshCounts();
       toast('Пост удалён');
       if (onDeleted) onDeleted();
-      else renderPosts();
+      else if (parseRoute().screen === 'profile') renderProfile(renderToken);
+      else {
+        renderPosts();
+        refreshCounts();
+      }
     } catch (error) {
       button.disabled = false;
       toast(error.message, { error: true });
     }
   });
-
   return button;
 }
 
@@ -577,7 +606,7 @@ async function renderPostDetail(postId, token) {
 
   let post;
   try {
-    const posts = await api.listPosts({}, store.state.session);
+    const posts = await api.listPosts({ sort: 'new' }, store.state.session);
     if (token !== renderToken) return;
     post = posts.find((item) => item.id === postId);
     store.setPosts(posts);
@@ -585,12 +614,7 @@ async function renderPostDetail(postId, token) {
     if (token !== renderToken) return;
     clear(dom.postView);
     dom.postView.append(
-      el(
-        'div',
-        { class: 'card state' },
-        el('p', { class: 'state__title' }, 'Не удалось загрузить пост'),
-        el('p', {}, error?.message ?? 'Неизвестная ошибка'),
-      ),
+      el('div', { class: 'card state' }, el('p', { class: 'state__title' }, 'Не удалось загрузить пост'), el('p', {}, error?.message ?? 'Неизвестная ошибка')),
     );
     return;
   }
@@ -609,43 +633,21 @@ async function renderPostDetail(postId, token) {
     return;
   }
 
-  const categoryTitle =
-    store.state.categories.find((c) => c.id === post.categoryId)?.title ?? post.categoryTitle ?? '';
-
   const head = el(
     'div',
     { class: 'section-head' },
-    el(
-      'button',
-      { class: 'section-head__back', type: 'button', onclick: () => navigate('forum') },
-      icon('back'),
-      'К ленте',
-    ),
+    el('button', { class: 'section-head__back', type: 'button', onclick: () => navigate('forum') }, icon('back'), 'К ленте'),
   );
 
-  const actions = el('div', { class: 'post__actions' }, likeButton(post), commentCounter(post));
-  if (isMine(post.author)) {
-    actions.append(
-      deletePostButton(post, {
-        onDeleted: () => {
-          navigate('forum');
-        },
-      }),
-    );
+  const actions = el('div', { class: 'post__actions' }, voteBox(post), commentCounter(post));
+  if (isMine(post.author, post.authorId)) {
+    actions.append(deletePostButton(post, { onDeleted: () => navigate('forum') }));
   }
 
   const full = el(
     'article',
     { class: 'card post-full' },
-    el(
-      'div',
-      { class: 'post__head' },
-      avatarNode(post.author, 'avatar--sm'),
-      el('span', { class: 'post__author' }, post.author),
-      el('span', { 'aria-hidden': 'true' }, '·'),
-      el('time', { datetime: post.createdAt }, timeAgo(post.createdAt)),
-      categoryTitle ? el('span', { class: 'badge' }, categoryTitle) : null,
-    ),
+    postHead(post),
     el('h1', { class: 'post-full__title' }, post.title),
     el('p', { class: 'post-full__body' }, post.body),
     actions,
@@ -662,40 +664,22 @@ async function renderPostDetail(postId, token) {
 async function renderComments(post, block, token) {
   clear(block);
 
-  const title = el(
-    'h2',
-    { class: 'comments__title' },
-    icon('comment'),
-    api.extensions ? `Комментарии (${post.commentCount ?? 0})` : 'Комментарии',
+  block.append(
+    el('h2', { class: 'comments__title' }, icon('comment'), 'Комментарии (' + (post.commentCount ?? 0) + ')'),
   );
-  block.append(title);
-
-  if (!api.extensions) {
-    block.append(
-      pendingApiNote('Комментарии', 'GET/POST /posts/:id/comments, DELETE /comments/:id'),
-    );
-    return;
-  }
 
   let comments = [];
   try {
     comments = await api.listComments(post.id);
     if (token !== renderToken) return;
   } catch (error) {
-    block.append(
-      el('p', { class: 'field__error' }, error.message),
-      el('p', { class: 'muted' }, 'Попробуйте обновить страницу.'),
-    );
+    block.append(el('p', { class: 'field__error' }, error.message));
     return;
   }
 
-  if (!comments.length) {
-    block.append(el('p', { class: 'muted' }, 'Пока никто не комментировал — будьте первым.'));
-  }
+  if (!comments.length) block.append(el('p', { class: 'muted' }, 'Пока никто не комментировал — будьте первым.'));
 
-  for (const comment of comments) {
-    block.append(commentRow(comment, post, block, token));
-  }
+  for (const comment of comments) block.append(commentRow(comment, post, block, token));
 
   block.append(commentForm(post, block, token));
 }
@@ -709,14 +693,16 @@ function commentRow(comment, post, block, token) {
       { class: 'comment__head' },
       avatarNode(comment.author, 'avatar--sm'),
       el('span', { class: 'comment__author' }, comment.author),
-      el('time', { datetime: comment.createdAt }, timeAgo(comment.createdAt)),
+      el('time', { datetime: comment.createdAt, title: formatDate(comment.createdAt) }, timeAgo(comment.createdAt)),
     ),
     el('p', { class: 'comment__body' }, comment.body),
   );
 
-  if (isMine(comment.author)) {
+  if (isMine(comment.author, comment.authorId)) {
     const del = el('button', { class: 'comment__del', type: 'button', title: 'Удалить комментарий' }, 'Удалить');
     del.addEventListener('click', async () => {
+      const ok = await confirmDialog({ title: 'Удалить комментарий?', text: 'Комментарий будет удалён безвозвратно.' });
+      if (!ok) return;
       del.disabled = true;
       try {
         await api.deleteComment(comment.id, store.state.session);
@@ -745,14 +731,13 @@ function commentForm(post, block, token) {
     placeholder: 'Написать комментарий…',
     'aria-label': 'Текст комментария',
   });
-
-  const counter = el('span', { class: 'comment-form__counter' }, `0 / ${LIMITS.comment.max}`);
+  const counter = el('span', { class: 'comment-form__counter' }, '0 / ' + LIMITS.comment.max);
   const error = el('p', { class: 'field__error', role: 'alert', hidden: true });
   const submit = el('button', { class: 'btn btn--primary', type: 'submit' }, icon('send'), 'Отправить');
 
   input.addEventListener('input', () => {
     autoGrow(input);
-    counter.textContent = `${input.value.length} / ${LIMITS.comment.max}`;
+    counter.textContent = input.value.length + ' / ' + LIMITS.comment.max;
   });
 
   const form = el(
@@ -766,12 +751,8 @@ function commentForm(post, block, token) {
     event.preventDefault();
     showError(error, null);
     submit.disabled = true;
-
     try {
-      const comment = await api.createComment(
-        { postId: post.id, body: input.value },
-        store.state.session,
-      );
+      await api.createComment({ postId: post.id, body: input.value }, store.state.session);
       post.commentCount = (post.commentCount ?? 0) + 1;
       const inStore = store.state.posts.find((item) => item.id === post.id);
       if (inStore) inStore.commentCount = post.commentCount;
@@ -780,7 +761,6 @@ function commentForm(post, block, token) {
       await renderComments(post, block, token);
       const fresh = block.querySelector('#comment-input');
       if (fresh) fresh.focus();
-      void comment;
     } catch (err) {
       showError(error, err.message);
     } finally {
@@ -795,6 +775,11 @@ function commentForm(post, block, token) {
 /* Сообщества                                                          */
 /* ------------------------------------------------------------------ */
 
+async function loadCommunities() {
+  communitiesCache = await api.listCommunities(store.state.session);
+  return communitiesCache;
+}
+
 async function renderCommunities(token) {
   clear(dom.communitiesView);
 
@@ -802,143 +787,256 @@ async function renderCommunities(token) {
     'form',
     { class: 'card composer', id: 'community-form', novalidate: true },
     el('div', { class: 'composer__head' }, icon('users'), el('strong', {}, 'Новое сообщество')),
-    el(
-      'label',
-      { class: 'field' },
-      el('span', { class: 'field__label' }, 'Название'),
-      el('input', {
-        class: 'input',
-        id: 'community-name',
-        type: 'text',
-        maxlength: String(LIMITS.community.nameMax),
-        placeholder: 'Например, Java и JVM',
-      }),
-    ),
-    el(
-      'label',
-      { class: 'field' },
-      el('span', { class: 'field__label' }, 'Описание (обязательно)'),
-      el('input', {
-        class: 'input',
-        id: 'community-description',
-        type: 'text',
-        maxlength: String(LIMITS.community.descriptionMax),
-        placeholder: 'О чём сообщество',
-      }),
-    ),
-    el(
-      'div',
-      { class: 'composer__foot' },
+    el('label', { class: 'field' }, el('span', { class: 'field__label' }, 'Название'),
+      el('input', { class: 'input', id: 'community-name', type: 'text', maxlength: String(LIMITS.community.nameMax), placeholder: 'Например, Java и JVM' })),
+    el('label', { class: 'field' }, el('span', { class: 'field__label' }, 'Описание (обязательно)'),
+      el('input', { class: 'input', id: 'community-description', type: 'text', maxlength: String(LIMITS.community.descriptionMax), placeholder: 'О чём сообщество' })),
+    el('div', { class: 'composer__foot' },
       el('p', { class: 'field__error', id: 'community-error', role: 'alert', hidden: true }),
-      el('button', { class: 'btn btn--primary', id: 'community-submit', type: 'submit' }, 'Создать'),
-    ),
+      el('button', { class: 'btn btn--primary', id: 'community-submit', type: 'submit' }, 'Создать')),
   );
 
   const list = el('div', { class: 'communities', id: 'communities-list' });
 
-  clear(dom.communitiesView);
   dom.communitiesView.append(
     el('div', { class: 'section-head' }, el('h1', { class: 'section-head__title' }, 'Сообщества')),
-    api.extensions
-      ? form
-      : el(
-          'div',
-          { class: 'card', style: 'padding:14px;margin-bottom:12px' },
-          pendingApiNote('Сообщества', 'GET/POST /communities'),
-        ),
+    form,
     list,
   );
   list.append(el('div', { class: 'card state' }, el('p', { class: 'muted' }, 'Загрузка…')));
 
-  if (api.extensions) {
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const error = form.querySelector('#community-error');
-      const submit = form.querySelector('#community-submit');
-      showError(error, null);
-      submit.disabled = true;
-
-      try {
-        const community = await api.createCommunity(
-          {
-            name: form.querySelector('#community-name').value,
-            description: form.querySelector('#community-description').value,
-          },
-          store.state.session,
-        );
-        form.querySelector('#community-name').value = '';
-        form.querySelector('#community-description').value = '';
-        list.prepend(communityCard(community));
-        toast('Сообщество создано');
-      } catch (err) {
-        showError(error, err.message);
-      } finally {
-        submit.disabled = false;
-      }
-    });
-  }
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const error = form.querySelector('#community-error');
+    const submit = form.querySelector('#community-submit');
+    showError(error, null);
+    submit.disabled = true;
+    try {
+      const community = await api.createCommunity(
+        { name: form.querySelector('#community-name').value, description: form.querySelector('#community-description').value },
+        store.state.session,
+      );
+      form.querySelector('#community-name').value = '';
+      form.querySelector('#community-description').value = '';
+      communitiesCache = [community, ...communitiesCache.filter((c) => c.id !== community.id)];
+      list.prepend(communityCard(community));
+      renderComposerCommunities();
+      toast('Сообщество создано');
+    } catch (err) {
+      showError(error, err.message);
+    } finally {
+      submit.disabled = false;
+    }
+  });
 
   try {
-    const communities = await api.listCommunities();
+    const communities = await loadCommunities();
     if (token !== renderToken) return;
     clear(list);
-
     if (!communities.length) {
-      list.append(
-        el(
-          'div',
-          { class: 'card state' },
-          el('p', { class: 'state__title' }, 'Сообществ пока нет'),
-          el('p', {}, 'Создайте первое — оно появится здесь.'),
-        ),
-      );
+      list.append(el('div', { class: 'card state' }, el('p', { class: 'state__title' }, 'Сообществ пока нет'), el('p', {}, 'Создайте первое — оно появится здесь.')));
       return;
     }
-
     for (const community of communities) list.append(communityCard(community));
   } catch (error) {
     if (token !== renderToken) return;
     clear(list);
-    list.append(
-      el(
-        'div',
-        { class: 'card state' },
-        el('p', { class: 'state__title' }, 'Не удалось загрузить сообщества'),
-        el('p', {}, error?.message ?? 'Неизвестная ошибка'),
-      ),
-    );
+    list.append(el('div', { class: 'card state' }, el('p', { class: 'state__title' }, 'Не удалось загрузить сообщества'), el('p', {}, error?.message ?? 'Неизвестная ошибка')));
   }
 }
 
 function communityCard(community) {
+  const joinBtn = el(
+    'button',
+    { class: community.isMember ? 'btn btn--ghost' : 'btn btn--primary', type: 'button' },
+    community.isMember ? 'Вы подписаны' : 'Вступить',
+  );
+  joinBtn.addEventListener('click', async (event) => {
+    event.preventDefault();
+    joinBtn.disabled = true;
+    try {
+      const updated = community.isMember
+        ? await api.leaveCommunity(community.id, store.state.session)
+        : await api.joinCommunity(community.id, store.state.session);
+      Object.assign(community, updated);
+      joinBtn.textContent = updated.isMember ? 'Вы подписаны' : 'Вступить';
+      joinBtn.className = updated.isMember ? 'btn btn--ghost' : 'btn btn--primary';
+      meta.textContent = communityMetaText(updated);
+    } catch (error) {
+      toast(error.message, { error: true });
+    } finally {
+      joinBtn.disabled = false;
+    }
+  });
+
+  const meta = el('p', { class: 'community__meta' }, communityMetaText(community));
+
   return el(
     'article',
     { class: 'card community' },
     el(
-      'h3',
-      { class: 'community__name' },
-      el('span', { class: 'community__mark', 'aria-hidden': 'true' }, initials(community.name)),
-      community.name,
+      'a',
+      { class: 'community__cover', href: '#/community/' + encodeURIComponent(community.id), 'aria-hidden': 'true' },
+      initials(community.name),
     ),
-    community.description
-      ? el('p', { class: 'community__desc' }, community.description)
-      : el('p', { class: 'community__desc muted' }, 'Без описания'),
-    el(
-      'p',
-      { class: 'community__meta' },
-      `Создал ${community.creator ?? community.author ?? '—'} · ${timeAgo(community.createdAt)}`,
-    ),
+    el('a', { class: 'community__name', href: '#/community/' + encodeURIComponent(community.id) }, community.name),
+    community.description ? el('p', { class: 'community__desc' }, community.description) : null,
+    meta,
+    el('div', { class: 'community__actions' }, joinBtn, el('a', { class: 'btn btn--ghost', href: '#/community/' + encodeURIComponent(community.id) }, 'Открыть')),
   );
 }
 
+function communityMetaText(community) {
+  return (community.memberCount ?? 0) + ' ' + plural(community.memberCount ?? 0, ['участник', 'участника', 'участников'])
+    + ' · ' + (community.postCount ?? 0) + ' ' + plural(community.postCount ?? 0, ['пост', 'поста', 'постов']);
+}
+
+/** Убирает шапку сообщества, вставленную перед тулбаром ленты. */
+function removeCommunityHero() {
+  const old = document.getElementById('community-hero');
+  if (old) old.remove();
+  const back = document.getElementById('community-back');
+  if (back) back.remove();
+}
+
+/** Страница сообщества: шапка + посты сообщества. */
+async function renderCommunityPage(communityId, token) {
+  removeCommunityHero();
+  clear(dom.feed);
+  dom.feed.append(el('div', { class: 'card state' }, el('p', { class: 'muted' }, 'Загрузка…')));
+  dom.feedTitle.textContent = 'Сообщество';
+  dom.feedCount.textContent = '0';
+
+  let community;
+  try {
+    community = await api.getCommunity(communityId, store.state.session);
+  } catch (error) {
+    if (token !== renderToken) return;
+    clear(dom.feed);
+    dom.feed.append(el('div', { class: 'card state' }, el('p', { class: 'state__title' }, 'Сообщество не найдено'), el('p', {}, error?.message ?? ''), el('button', { class: 'btn', type: 'button', onclick: () => navigate('communities') }, 'К сообществам')));
+    return;
+  }
+  if (token !== renderToken) return;
+
+  const joinBtn = el(
+    'button',
+    { class: community.isMember ? 'btn btn--ghost' : 'btn btn--primary', type: 'button' },
+    community.isMember ? 'Вы подписаны' : 'Вступить',
+  );
+  joinBtn.addEventListener('click', async () => {
+    joinBtn.disabled = true;
+    try {
+      const updated = community.isMember
+        ? await api.leaveCommunity(community.id, store.state.session)
+        : await api.joinCommunity(community.id, store.state.session);
+      Object.assign(community, updated);
+      joinBtn.textContent = updated.isMember ? 'Вы подписаны' : 'Вступить';
+      joinBtn.className = updated.isMember ? 'btn btn--ghost' : 'btn btn--primary';
+      const meta = document.getElementById('community-page-meta');
+      if (meta) meta.textContent = communityMetaText(updated);
+    } catch (error) {
+      toast(error.message, { error: true });
+    } finally {
+      joinBtn.disabled = false;
+    }
+  });
+
+  const hero = el(
+    'section',
+    { class: 'card community-hero', id: 'community-hero' },
+    el('div', { class: 'community-hero__cover', 'aria-hidden': 'true' }, initials(community.name)),
+    el('div', { class: 'community-hero__body' },
+      el('h1', { class: 'community-hero__name' }, community.name),
+      el('p', { class: 'muted' }, community.description),
+      el('p', { class: 'community__meta', id: 'community-page-meta' }, communityMetaText(community)),
+    ),
+    el('div', { class: 'community-hero__actions' }, joinBtn,
+      el('button', { class: 'btn btn--primary', type: 'button', onclick: () => openComposer({ communityId: community.id }) }, '+ Пост'),
+    ),
+  );
+
+  const back = el(
+    'div',
+    { class: 'section-head', id: 'community-back' },
+    el('button', { class: 'section-head__back', type: 'button', onclick: () => navigate('communities') }, icon('back'), 'К сообществам'),
+  );
+
+  // Шапку сообщества вставляем перед тулбаром ленты, сам тулбар остаётся на месте.
+  dom.feedToolbar.before(back, hero);
+  dom.feedTitle.textContent = community.name;
+
+  try {
+    const posts = await api.listPosts({ communityId: community.id, sort: sortMode }, store.state.session);
+    if (token !== renderToken) return;
+    store.setPosts(posts);
+    dom.feedCount.textContent = String(posts.length);
+    clear(dom.feed);
+    if (!posts.length) {
+      dom.feed.append(el('div', { class: 'card state' }, el('p', { class: 'state__title' }, 'Пока нет постов'), el('p', {}, 'Создайте первый пост в этом сообществе.')));
+      return;
+    }
+    posts.forEach((post, index) => {
+      dom.feed.append(postCard(post));
+      if ((index + 1) % 5 === 0 && index !== posts.length - 1) dom.feed.append(AdBanner({ variant: 'feed' }));
+    });
+  } catch (error) {
+    if (token !== renderToken) return;
+    clear(dom.feed);
+    dom.feed.append(el('div', { class: 'card state' }, el('p', { class: 'state__title' }, 'Не удалось загрузить посты'), el('p', {}, error?.message ?? '')));
+  }
+}
+
 /* ------------------------------------------------------------------ */
-/* Создание поста                                                      */
+/* Модальное окно создания поста                                       */
 /* ------------------------------------------------------------------ */
+
+function renderComposerCommunities() {
+  if (!dom.composerCommunity) return;
+  const previous = composerCommunityId ?? dom.composerCommunity.value;
+  clear(dom.composerCommunity);
+  dom.composerCommunity.append(el('option', { value: '' }, 'Без сообщества'));
+  for (const community of communitiesCache) {
+    dom.composerCommunity.append(el('option', { value: community.id }, community.name));
+  }
+  if (previous && communitiesCache.some((c) => c.id === previous)) dom.composerCommunity.value = previous;
+}
+
+async function openComposer(opts = {}) {
+  if (!store.state.session) {
+    history.replaceState(null, '', '#/login');
+    render();
+    return;
+  }
+  try {
+    await ensureCategories();
+    await loadCommunities();
+  } catch {
+    /* селекты заполнятся тем, что есть */
+  }
+  renderComposerCommunities();
+  if (opts.communityId) {
+    composerCommunityId = opts.communityId;
+    if (communitiesCache.some((c) => c.id === opts.communityId)) dom.composerCommunity.value = opts.communityId;
+  }
+  showError(dom.composerError, null);
+  dom.composerModal.hidden = false;
+  setTimeout(() => dom.composerTitle.focus(), 30);
+}
+
+function closeComposer() {
+  dom.composerModal.hidden = true;
+  dom.composerCommunity.value = '';
+  composerCommunityId = null;
+}
+
+dom.composerClose.addEventListener('click', closeComposer);
+dom.composerCancel.addEventListener('click', closeComposer);
+dom.composerModal.querySelector('.modal__backdrop').addEventListener('click', closeComposer);
 
 dom.composerBody.addEventListener('input', () => {
   autoGrow(dom.composerBody);
   const length = dom.composerBody.value.length;
-  dom.composerCounter.textContent = `${length} / ${LIMITS.body.max}`;
+  dom.composerCounter.textContent = length + ' / ' + LIMITS.body.max;
   dom.composerCounter.classList.toggle('counter--limit', length > LIMITS.body.max);
 });
 
@@ -950,6 +1048,7 @@ dom.composer.addEventListener('submit', async (event) => {
     title: dom.composerTitle.value,
     body: dom.composerBody.value,
     categoryId: dom.composerCategory.value,
+    communityId: dom.composerCommunity.value || null,
   };
 
   dom.composerSubmit.disabled = true;
@@ -961,11 +1060,10 @@ dom.composer.addEventListener('submit', async (event) => {
     dom.composerTitle.value = '';
     dom.composerBody.value = '';
     dom.composerBody.dispatchEvent(new Event('input'));
-    autoGrow(dom.composerBody);
+    closeComposer();
     await refreshCounts();
-    if (parseRoute().screen === 'forum') renderPosts();
     toast('Пост опубликован');
-    dom.composerTitle.focus();
+    navigate('post/' + post.id);
   } catch (error) {
     showError(dom.composerError, error.message);
   } finally {
@@ -974,22 +1072,44 @@ dom.composer.addEventListener('submit', async (event) => {
   }
 });
 
+dom.newPostFab.addEventListener('click', () => openComposer());
+
+/* ------------------------------------------------------------------ */
+/* Сортировка ленты                                                    */
+/* ------------------------------------------------------------------ */
+
+for (const button of dom.sortToggle.querySelectorAll('.sort')) {
+  button.addEventListener('click', () => {
+    sortMode = button.dataset.sort === 'top' ? 'top' : 'new';
+    for (const other of dom.sortToggle.querySelectorAll('.sort')) {
+      other.setAttribute('aria-pressed', String(other.dataset.sort === sortMode));
+    }
+    const route = parseRoute();
+    if (route.screen === 'forum') renderFeed(renderToken);
+    else if (route.screen === 'community' && route.param) renderCommunityPage(route.param, renderToken);
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Профиль                                                             */
 /* ------------------------------------------------------------------ */
 
 async function renderProfile(token) {
-  let posts = store.state.posts;
+  let profile;
   try {
-    posts = await api.listPosts({}, store.state.session);
-    if (token !== renderToken) return;
-    store.setPosts(posts);
-  } catch {
-    /* показываем то, что уже загружено */
+    profile = await api.getProfile(store.state.session);
+  } catch (error) {
+    clear(dom.profileView);
+    dom.profileView.append(el('div', { class: 'card state' }, el('p', { class: 'state__title' }, 'Не удалось загрузить профиль'), el('p', {}, error?.message ?? '')));
+    return;
   }
+  if (token !== renderToken) return;
 
-  const username = myName();
-  const mine = posts.filter((post) => isMine(post.author));
+  const user = profile.user ?? {};
+  const registered = user.createdAt ? formatDate(user.createdAt) : '—';
+
+  const stat = (label, value) =>
+    el('div', { class: 'stat' }, el('span', { class: 'stat__value' }, String(value)), el('span', { class: 'stat__label' }, label));
 
   clear(dom.profileView);
   dom.profileView.append(
@@ -999,28 +1119,27 @@ async function renderProfile(token) {
       el(
         'div',
         { class: 'profile__head' },
-        avatarNode(username, 'avatar--lg'),
+        avatarNode(user.username ?? myName(), 'avatar--lg'),
         el(
           'div',
-          {},
-          el('p', { class: 'profile__name' }, username),
-          el('p', { class: 'profile__meta' }, `Постов: ${mine.length}`),
-          el('p', { class: 'profile__meta' }, 'Никнейм: вход по имени, без пароля'),
+          { class: 'profile__info' },
+          el('p', { class: 'profile__name' }, user.username ?? myName()),
+          el('p', { class: 'profile__meta' }, 'Дата регистрации: ' + registered),
         ),
       ),
-    ),
-    el('h2', { class: 'feed-head__title', style: 'margin:0 0 10px' }, 'Мои посты'),
-  );
-
-  if (!mine.length) {
-    dom.profileView.append(
       el(
         'div',
-        { class: 'card state' },
-        el('p', { class: 'state__title' }, 'Постов пока нет'),
-        el('p', {}, 'Вернитесь на ленту и напишите первый.'),
+        { class: 'profile__stats' },
+        stat('Постов', profile.postCount ?? 0),
+        stat('Комментариев', profile.commentCount ?? 0),
       ),
-    );
+    ),
+    el('h2', { class: 'feed-head__title profile__section-title' }, 'Мои посты'),
+  );
+
+  const mine = profile.posts ?? [];
+  if (!mine.length) {
+    dom.profileView.append(el('div', { class: 'card state' }, el('p', { class: 'state__title' }, 'Постов пока нет'), el('p', {}, 'Нажмите «Новый пост», чтобы написать первый.')));
     return;
   }
 
@@ -1037,6 +1156,8 @@ window.addEventListener('hashchange', render);
 
 store.subscribe(({ session }) => {
   document.body.dataset.auth = session ? 'in' : 'out';
+  if (dom.newPostFab) dom.newPostFab.hidden = !session;
 });
 
+renderAds();
 render();

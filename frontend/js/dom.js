@@ -82,6 +82,9 @@ export function icon(name) {
     comment: '<path d="M21 12a8 8 0 0 1-8 8H8l-4 3v-5.5A8 8 0 0 1 11 4h2a8 8 0 0 1 8 8Z" />',
     back: '<path d="M15 18l-6-6 6-6" />',
     users: '<path d="M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM21 20v-2a4 4 0 0 0-3-3.87M16.5 3.5a3.5 3.5 0 0 1 0 6.9" />',
+    up: '<path d="M12 19V5M5 12l7-7 7 7" />',
+    down: '<path d="M12 5v14M5 12l7 7 7-7" />',
+    plus: '<path d="M12 5v14M5 12h14" />',
   };
 
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
