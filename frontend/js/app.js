@@ -48,7 +48,9 @@ const dom = {
   registerError: document.getElementById('register-error'),
   logoutBtn: document.getElementById('logout-btn'),
   nav: document.getElementById('nav'),
-  themeDots: document.getElementById('theme-dots'),
+  themeMenu: document.getElementById('theme-menu'),
+  themeToggle: document.getElementById('theme-toggle'),
+  themeSwitch: document.getElementById('theme-switch'),
   userName: document.getElementById('user-name'),
   userAvatar: document.getElementById('user-avatar'),
   categoryList: document.getElementById('category-list'),
@@ -129,27 +131,34 @@ function applyTheme(id) {
   }
 }
 
-function renderThemeDots() {
-  if (!dom.themeDots) return;
-  clear(dom.themeDots);
+function renderThemeMenu() {
+  if (!dom.themeMenu) return;
+  clear(dom.themeMenu);
+  
+  const current = readTheme();
+  
   for (const theme of THEMES) {
     const key = theme.id ?? 'graphite';
-    dom.themeDots.append(
-      el(
-        'button',
-        {
-          class: 'theme-dot',
-          type: 'button',
-          'data-theme-option': key,
-          title: theme.label,
-          'aria-label': 'Тема: ' + theme.label,
-          'aria-pressed': 'false',
-          onclick: () => applyTheme(theme.id),
-        },
-      ),
+    // Используем CSS-переменные, которые мы определили в стилях
+    const dotColor = `var(--dot-${key})`;
+
+    dom.themeMenu.append(
+      el('button', {
+        class: 'theme-menu__item',
+        type: 'button',
+        'aria-pressed': String(theme.id === current),
+        onclick: () => { applyTheme(theme.id); dom.themeMenu.hidden = true; },
+      }, [
+        el('span', { class: 'theme-menu__dot', style: `--dot: ${dotColor}` }),
+        theme.label
+      ])
     );
   }
 }
+
+// Заменяем вызов в init:
+// dom.themeToggle.onclick = () => dom.themeMenu.hidden = !dom.themeMenu.hidden;
+// И при клике вне меню скрываем его.
 
 function initials(name) {
   return String(name ?? '?').trim().charAt(0) || '?';
@@ -1296,6 +1305,17 @@ async function renderProfile(token) {
 /* ------------------------------------------------------------------ */
 /* Старт                                                               */
 /* ------------------------------------------------------------------ */
+
+renderThemeMenu();
+
+dom.themeToggle.addEventListener('click', () => {
+  dom.themeMenu.hidden = !dom.themeMenu.hidden;
+  dom.themeToggle.setAttribute('aria-expanded', String(!dom.themeMenu.hidden));
+});
+
+document.addEventListener('click', (e) => {
+  if (!dom.themeSwitch.contains(e.target)) dom.themeMenu.hidden = true;
+});
 
 window.addEventListener('hashchange', render);
 

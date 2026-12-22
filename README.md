@@ -59,6 +59,28 @@ ByteForge/
 Запуск и описание: [`frontend/README.md`](./frontend/README.md) \
 Контракт API для бэкенда: [`frontend/API.md`](./frontend/API.md)
 
+## Запуск через Docker
+
+Весь проект поднимается одной командой через `docker compose` (нужен установленный
+Docker Desktop). Сайт открывается на <http://localhost:8080>.
+
+```bash
+docker compose up --build      # собрать образы и запустить
+# открыть http://localhost:8080
+docker compose down            # остановить и удалить контейнеры
+```
+
+Как это устроено:
+
+- **frontend** — nginx раздаёт статику и проксирует `/api/*` на бэкенд,
+  поэтому фронт и API доступны с одного адреса `http://localhost:8080` (без CORS).
+- **backend** — JAR на порту `3000` внутри сети compose (наружу не публикуется).
+- **БД** — H2 в памяти: при каждом запуске контейнера создаётся чистая база
+  (данные не сохраняются между перезапусками — удобно для демонстрации).
+
+Данные бэкенда настраиваются переменными окружения (см. `backend/Dockerfile`):
+`BYTEFORGE_HOST`, `BYTEFORGE_PORT`, `BYTEFORGE_DB_URL`.
+
 ## Kanban-доска и отчёт
 
 - Доска: [`docs/board.html`](./docs/board.html) — открыть двойным кликом, интернет не нужен.

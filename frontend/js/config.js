@@ -67,8 +67,17 @@ export const CONFIG = {
    */
   API_MODE: override ?? 'rest',
 
-  /** База REST API. В `Api.java` CORS разрешён только для порта 4173. */
-  API_BASE_URL: params.get('apiBase') ?? 'http://localhost:3000/api',
+  /**
+   * База REST API.
+   * - Статический сервер разработки на 4173 (`npm start`) → бэкенд на :3000,
+   *   как раньше (CORS в `Api.java` разрешён для 4173).
+   * - Любой другой источник (например Docker/nginx на :8080) → same-origin
+   *   `/api`, nginx проксирует `/api/*` на бэкенд.
+   * Переопределение без правки файла: ?apiBase=http://…
+   */
+  API_BASE_URL:
+    params.get('apiBase') ??
+    (globalThis.location?.port === '4173' ? 'http://localhost:3000/api' : '/api'),
 
   /**
    * Расширения (комментарии, лайки, сообщества) реализованы на бэкенде,

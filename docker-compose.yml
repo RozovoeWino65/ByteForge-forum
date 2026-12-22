@@ -1,0 +1,21 @@
+services:
+  backend:
+    build: ./backend
+    container_name: byteforge-backend
+    environment:
+      BYTEFORGE_HOST: 0.0.0.0
+      BYTEFORGE_PORT: "3000"
+      # База в памяти: при каждом запуске контейнера — чистая БД.
+      BYTEFORGE_DB_URL: jdbc:h2:mem:byteforge
+    expose:
+      - "3000"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: byteforge-frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped

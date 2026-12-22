@@ -118,8 +118,8 @@
             <a class="nav__link" href="#/profile">Профиль</a>
           </nav>
           <div class="theme-switch" id="theme-switch">
-            <span class="theme-switch__label">Тема</span>
-            <div class="theme-dots" id="theme-dots" role="group" aria-label="Цветовая тема"></div>
+            <button class="theme-switch__toggle" id="theme-toggle" aria-haspopup="true" aria-expanded="false">Тема</button>
+            <div class="theme-menu" id="theme-menu" hidden></div>
           </div>
           <a class="userchip" id="user-chip" href="#/profile">
             <span class="avatar avatar--sm" id="user-avatar" aria-hidden="true"></span>
@@ -175,12 +175,8 @@
             <span class="brand__name">ByteForge</span>
             <span class="micro muted">Редакционный форум · УПП</span>
           </div>
-          <nav class="site-foot__links" aria-label="Подвал">
-            <a class="micro" href="#/forum">Лента</a>
-            <a class="micro" href="#/communities">Сообщества</a>
-            <a class="micro" href="#/profile">Профиль</a>
-          </nav>
-          <span class="micro muted">© <span id="foot-year">2026</span> ByteForge</span>
+          <span class="micro muted site-foot__center">© 2026 ByteForge</span>
+          <div class="site-foot__right"></div>
         </div>
       </footer>
     </div>

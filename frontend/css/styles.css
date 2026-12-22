@@ -1620,14 +1620,23 @@ select.input {
 }
 
 .site-foot__inner {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
   width: min(var(--container), 100%);
   margin: 0 auto;
   padding: 26px 20px;
+}
+
+.site-foot__center {
+  justify-self: center;
+}
+
+.site-foot__brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  justify-self: start;
 }
 
 .site-foot__brand {
@@ -1796,55 +1805,81 @@ select.input {
    ================================================================== */
 
 .theme-switch {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
 }
 
-.theme-switch__label {
-  font-family: var(--font-display);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.theme-dots {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.theme-dot {
-  width: 20px;
-  height: 20px;
-  padding: 0;
+.theme-switch__toggle {
+  padding: 4px 8px;
   border: 1px solid var(--line-soft);
-  border-radius: 50%;
-  background: var(--dot, var(--ink));
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   cursor: pointer;
-  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
 }
 
-.theme-dot:hover {
-  transform: scale(1.12);
+.theme-switch__toggle:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
-.theme-dot[aria-pressed="true"] {
-  border-color: var(--ink);
-  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--ink);
+.theme-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 20;
+  margin-top: 8px;
+  padding: 8px 0;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 140px;
 }
 
-.theme-dot[data-theme-option="graphite"] { --dot: #121210; }
-.theme-dot[data-theme-option="teal"]     { --dot: #44b9c1; }
-.theme-dot[data-theme-option="orange"]   { --dot: #f2600c; }
-.theme-dot[data-theme-option="burgundy"] { --dot: #7d2234; }
-.theme-dot[data-theme-option="magenta"]  { --dot: #d6219c; }
+/* Добавим CSS-переменные для цветов тем для использования в JS */
+:root {
+  --dot-graphite: #121210;
+  --dot-teal: #44b9c1;
+  --dot-orange: #f2600c;
+  --dot-burgundy: #7d2234;
+  --dot-magenta: #d6219c;
+}
 
-/* В шапке «Графит» показывает чёрный кружок; выбранный — обведён. */
+.theme-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 16px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
 
-@media (max-width: 760px) {
-  .theme-switch__label {
-    display: none;
-  }
+.theme-menu__dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background-color: var(--dot);
+  border: 1px solid var(--line-soft);
+}
+
+.theme-menu__item:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.theme-menu__item[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
 }

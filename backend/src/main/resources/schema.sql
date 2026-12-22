@@ -72,3 +72,30 @@ MERGE INTO categories (id,title,description,position) KEY(id) VALUES
 ('study','Учёба','Проекты, дедлайны, сессия',3),
 ('games','Игры','Во что играем и на чём',4),
 ('offtop','Оффтоп','Всё, что не попало в другие разделы',5);
+
+-- Базовый админ (для тестов)
+INSERT INTO users (id, username, email)
+SELECT 'admin-uuid', 'admin', 'admin@byteforge.test'
+WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = 'admin');
+
+-- Тестовые посты для каждой категории
+INSERT INTO posts (title, body, category_id, author_id)
+SELECT 'Приветствие в Общем', 'Добро пожаловать в ByteForge!', 'general', 'admin-uuid'
+WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Приветствие в Общем');
+
+INSERT INTO posts (title, body, category_id, author_id)
+SELECT 'Docker в разработке', 'Как мы докеризировали форум.', 'tech', 'admin-uuid'
+WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Docker в разработке');
+
+INSERT INTO posts (title, body, category_id, author_id)
+SELECT 'Сессия не за горами', 'Готовимся к экзаменам.', 'study', 'admin-uuid'
+WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Сессия не за горами');
+
+INSERT INTO posts (title, body, category_id, author_id)
+SELECT 'Во что играем?', 'Обсуждаем новинки геймдева.', 'games', 'admin-uuid'
+WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Во что играем?');
+
+INSERT INTO posts (title, body, category_id, author_id)
+SELECT 'Оффтоп-тредик', 'Сюда можно писать всё что угодно.', 'offtop', 'admin-uuid'
+WHERE NOT EXISTS (SELECT 1 FROM posts WHERE title = 'Оффтоп-тредик');
+
