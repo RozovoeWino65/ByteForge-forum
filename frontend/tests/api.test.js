@@ -12,20 +12,56 @@ function makeApi(options = {}) {
   return createApi({ mode: 'mock', storage: createMemoryStorage(), delay: 0, seed: false, ...options });
 }
 
-/** Реальная сессия через вход (внутри создаётся пользователь с настоящим id). */
+const EMAIL_OF = (username) => username.trim().toLowerCase() + '@example.com';
+const PASSWORD = 'secret123';
+
+/** Регистрирует (если ещё нет) и входит; возвращает сессию. */
 async function login(api, username) {
-  return api.login({ username });
+  const name = username.trim();
+  const email = EMAIL_OF(name);
+  try {
+    await api.register({ username: name, email, password: PASSWORD, confirm: PASSWORD });
+  } catch (error) {
+    if (error.status !== 409) throw error;
+  }
+  return api.login({ email, password: PASSWORD });
 }
 
-test('вход по никнейму создаёт пользователя и сессию', async () => {
+test('регистрация создаёт пользователя и сессию (нормализация e-mail)', async () => {
   const api = makeApi();
-  const result = await login(api, '  Artem  ');
+  const result = await api.register({ username: '  Artem  ', email: '  Artem@Example.COM ', password: PASSWORD, confirm: PASSWORD });
   assert.equal(result.user.username, 'Artem');
+  assert.equal(result.user.email, 'artem@example.com');
   assert.ok(result.token);
   assert.ok(result.user.id);
+  assert.equal('passwordHash' in result.user, false, 'хеш не должен уходить на клиент');
 });
 
-test('повторный вход под тем же ником (другой регистр) не дублирует пользователя', async () => {
+test('вход по e-mail + паролю; неверный пароль — generic 401', async () => {
+  const api = makeApi();
+  await api.register({ username: 'Artem', email: 'artem@example.com', password: PASSWORD, confirm: PASSWORD });
+  const ok = await api.login({ email: 'ARTEM@example.com', password: PASSWORD });
+  assert.equal(ok.user.username, 'Artem');
+  await assert.rejects(() => api.login({ email: 'artem@example.com', password: 'wrong' }), (e) => e.status === 401 && /Неверный e-mail или пароль/.test(e.message));
+  await assert.rejects(() => api.login({ email: 'nobody@example.com', password: PASSWORD }), (e) => e.status === 401);
+});
+
+test('регистрация: валидация e-mail, пароля и подтверждения', async () => {
+  const api = makeApi();
+  await assert.rejects(() => api.register({ username: 'Good', email: 'bad-email', password: PASSWORD, confirm: PASSWORD }), /e-mail/i);
+  await assert.rejects(() => api.register({ username: 'Good', email: 'g@example.com', password: '12345', confirm: '12345' }), /от 6 до 128/);
+  await assert.rejects(() => api.register({ username: 'Good', email: 'g@example.com', password: PASSWORD, confirm: 'other123' }), /не совпадают/);
+  await assert.rejects(() => api.register({ username: 'ab', email: 'g@example.com', password: PASSWORD, confirm: PASSWORD }), /от 3 до 20/);
+});
+
+test('регистрация: занятый ник и занятая почта — 409', async () => {
+  const api = makeApi();
+  await api.register({ username: 'Taken', email: 't1@example.com', password: PASSWORD, confirm: PASSWORD });
+  await assert.rejects(() => api.register({ username: 'TAKEN', email: 't2@example.com', password: PASSWORD, confirm: PASSWORD }), (e) => e.status === 409);
+  await assert.rejects(() => api.register({ username: 'Other', email: 'T1@example.com', password: PASSWORD, confirm: PASSWORD }), (e) => e.status === 409);
+});
+
+test('повторный вход под тем же ником (другой регистр почты) не дублирует пользователя', async () => {
   const api = makeApi();
   const first = await login(api, 'Artem');
   const second = await login(api, 'artem');
@@ -33,10 +69,9 @@ test('повторный вход под тем же ником (другой р
 });
 
 test('никнейм: пустой, короткий, длинный, нелатинский и с пробелом отклоняются', async () => {
-  const api = makeApi();
-  await assert.rejects(() => login(api, '   '), /Введите никнейм/);
-  await assert.rejects(() => login(api, 'ab'), /от 3 до 20/);
-  await assert.rejects(() => login(api, 'a'.repeat(21)), /от 3 до 20/);
+  assert.throws(() => validateUsername('   '), /Введите никнейм/);
+  assert.throws(() => validateUsername('ab'), /от 3 до 20/);
+  assert.throws(() => validateUsername('a'.repeat(21)), /от 3 до 20/);
   assert.throws(() => validateUsername('Art em'), ApiError);
   assert.throws(() => validateUsername('имя'), ApiError);
   assert.throws(() => validateUsername('art-em'), ApiError);

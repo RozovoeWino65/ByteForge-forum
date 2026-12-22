@@ -1,12 +1,16 @@
 CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(40) PRIMARY KEY,
     username VARCHAR_IGNORECASE(32) NOT NULL UNIQUE,
+    email VARCHAR(254),
     password_hash VARCHAR(256),
     bio VARCHAR(300),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR(256);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS bio VARCHAR(300);
+-- Миграция: e-mail для входа и его уникальность (NULL у старых «никнейм-только» аккаунтов допустим).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(254);
+CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email);
 
 CREATE TABLE IF NOT EXISTS categories (
     id VARCHAR(24) PRIMARY KEY, title VARCHAR(80) NOT NULL,

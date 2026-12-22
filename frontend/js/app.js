@@ -2,7 +2,8 @@
  * Точка входа фронтенда ByteForge.
  *
  * Экраны (hash-роутинг):
- *   #/login                — вход по никнейму (без пароля)
+ *   #/login                — вход по e-mail + пароль
+ *   #/register             — регистрация: никнейм, e-mail, пароль
  *   #/forum                — лента постов, фильтр по категориям, сортировка, реклама
  *   #/post/<id>            — пост целиком, голосование, комментарии
  *   #/communities          — список сообществ + создание
@@ -16,8 +17,8 @@
  *   app.js   — этот файл: связывает их и рисует интерфейс
  */
 
-import { CONFIG } from './config.js';
-import { createApi, LIMITS } from './api.js';
+import { CONFIG, THEMES, readTheme, rememberTheme } from './config.js';
+import { createApi, LIMITS, validateUsername, validateEmail, validatePassword, validatePasswordConfirm } from './api.js';
 import { createStore } from './store.js';
 import { el, clear, timeAgo, autoGrow, icon, plural } from './dom.js';
 
@@ -34,12 +35,20 @@ const dom = {
   authView: document.getElementById('auth-view'),
   forumView: document.getElementById('forum-view'),
   loginForm: document.getElementById('login-form'),
-  loginInput: document.getElementById('login-username'),
+  loginEmail: document.getElementById('login-email'),
+  loginPassword: document.getElementById('login-password'),
   loginSubmit: document.getElementById('login-submit'),
-  authHint: document.getElementById('auth-hint'),
   loginError: document.getElementById('login-error'),
+  registerForm: document.getElementById('register-form'),
+  registerUsername: document.getElementById('register-username'),
+  registerEmail: document.getElementById('register-email'),
+  registerPassword: document.getElementById('register-password'),
+  registerConfirm: document.getElementById('register-confirm'),
+  registerSubmit: document.getElementById('register-submit'),
+  registerError: document.getElementById('register-error'),
   logoutBtn: document.getElementById('logout-btn'),
   nav: document.getElementById('nav'),
+  themeDots: document.getElementById('theme-dots'),
   userName: document.getElementById('user-name'),
   userAvatar: document.getElementById('user-avatar'),
   categoryList: document.getElementById('category-list'),
@@ -103,6 +112,43 @@ function toast(message, { error = false } = {}) {
   toastTimer = setTimeout(() => {
     dom.toast.hidden = true;
   }, 2800);
+}
+
+/* ---------- Тема оформления (акцент) ---------- */
+
+/** Применяет тему к документу: html[data-theme=…]; «Графит» — без атрибута. */
+function applyTheme(id) {
+  if (id && THEMES.some((t) => t.id === id)) document.documentElement.dataset.theme = id;
+  else delete document.documentElement.dataset.theme;
+  try { rememberTheme(id); } catch { /* не критично */ }
+  if (dom.themeDots) {
+    for (const dot of dom.themeDots.querySelectorAll('.theme-dot')) {
+      const key = dot.dataset.themeOption === 'graphite' ? null : dot.dataset.themeOption;
+      dot.setAttribute('aria-pressed', String(key === id));
+    }
+  }
+}
+
+function renderThemeDots() {
+  if (!dom.themeDots) return;
+  clear(dom.themeDots);
+  for (const theme of THEMES) {
+    const key = theme.id ?? 'graphite';
+    dom.themeDots.append(
+      el(
+        'button',
+        {
+          class: 'theme-dot',
+          type: 'button',
+          'data-theme-option': key,
+          title: theme.label,
+          'aria-label': 'Тема: ' + theme.label,
+          'aria-pressed': 'false',
+          onclick: () => applyTheme(theme.id),
+        },
+      ),
+    );
+  }
 }
 
 function initials(name) {
@@ -221,11 +267,17 @@ async function render() {
   if (!session) {
     dom.authView.hidden = false;
     dom.forumView.hidden = true;
-    if (screen !== 'login') history.replaceState(null, '', '#/login');
-    document.title = 'Вход — ByteForge';
-    dom.loginInput.focus();
+    const isRegister = screen === 'register';
+    if (screen !== 'login' && screen !== 'register') history.replaceState(null, '', '#/login');
+    dom.loginForm.hidden = isRegister;
+    dom.registerForm.hidden = !isRegister;
+    document.title = (isRegister ? 'Регистрация' : 'Вход') + ' — ByteForge';
+    const focusEl = isRegister ? dom.registerUsername : dom.loginEmail;
+    if (focusEl) focusEl.focus();
     return;
   }
+
+  if (screen === 'login' || screen === 'register') { navigate('forum'); return; }
 
   dom.authView.hidden = true;
   dom.forumView.hidden = false;
@@ -297,25 +349,114 @@ function renderCurrentUser() {
 /* Экран входа                                                         */
 /* ------------------------------------------------------------------ */
 
+/** Показ/скрытие пароля по кнопке «Показать». */
+for (const btn of document.querySelectorAll('.input-toggle')) {
+  btn.addEventListener('click', () => {
+    const input = document.getElementById(btn.dataset.toggle);
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.textContent = show ? 'Скрыть' : 'Показать';
+    btn.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль');
+  });
+}
+
+/** Сброс всех inline-ошибок формы. */
+function clearFieldErrors(form) {
+  for (const node of form.querySelectorAll('.field__error')) {
+    node.textContent = '';
+    node.hidden = true;
+  }
+}
+function fieldError(id, message) {
+  const node = document.getElementById(id);
+  if (node) { node.textContent = message; node.hidden = false; }
+}
+
+/** Валидация полей входа с подсветкой ошибок под полями. */
+function validateLoginFields() {
+  const errors = {};
+  try { validateEmail(dom.loginEmail.value); } catch (e) { errors['login-email-error'] = e.message; }
+  if (!dom.loginPassword.value) errors['login-password-error'] = 'Введите пароль';
+  return errors;
+}
+
+/** Валидация полей регистрации. */
+function validateRegisterFields() {
+  const errors = {};
+  try { validateUsername(dom.registerUsername.value); } catch (e) { errors['register-username-error'] = e.message; }
+  try { validateEmail(dom.registerEmail.value); } catch (e) { errors['register-email-error'] = e.message; }
+  try { validatePassword(dom.registerPassword.value); } catch (e) { errors['register-password-error'] = e.message; }
+  try { validatePasswordConfirm(dom.registerPassword.value, dom.registerConfirm.value); } catch (e) { errors['register-confirm-error'] = e.message; }
+  return errors;
+}
+
+function applyFieldErrors(errors) {
+  for (const [id, message] of Object.entries(errors)) fieldError(id, message);
+}
+
 dom.loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  clearFieldErrors(dom.loginForm);
   showError(dom.loginError, null);
+
+  const fieldErrors = validateLoginFields();
+  if (Object.keys(fieldErrors).length) {
+    applyFieldErrors(fieldErrors);
+    return;
+  }
 
   dom.loginSubmit.disabled = true;
   const label = dom.loginSubmit.textContent;
   dom.loginSubmit.textContent = 'Входим…';
 
   try {
-    const session = await api.login({ username: dom.loginInput.value });
+    const session = await api.login({ email: dom.loginEmail.value, password: dom.loginPassword.value });
     store.setSession(session);
-    dom.loginInput.value = '';
+    dom.loginForm.reset();
     toast('Привет, ' + session.user.username);
     navigate('forum');
   } catch (error) {
-    showError(dom.loginError, error.message);
+    if (error.status === 401) showError(dom.loginError, 'Неверный e-mail или пароль');
+    else showError(dom.loginError, error.message);
   } finally {
     dom.loginSubmit.disabled = false;
     dom.loginSubmit.textContent = label;
+  }
+});
+
+dom.registerForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  clearFieldErrors(dom.registerForm);
+  showError(dom.registerError, null);
+
+  const fieldErrors = validateRegisterFields();
+  if (Object.keys(fieldErrors).length) {
+    applyFieldErrors(fieldErrors);
+    return;
+  }
+
+  dom.registerSubmit.disabled = true;
+  const label = dom.registerSubmit.textContent;
+  dom.registerSubmit.textContent = 'Создаём…';
+
+  try {
+    const session = await api.register({
+      username: dom.registerUsername.value,
+      email: dom.registerEmail.value,
+      password: dom.registerPassword.value,
+      confirm: dom.registerConfirm.value,
+    });
+    store.setSession(session);
+    dom.registerForm.reset();
+    toast('Аккаунт ' + session.user.username + ' создан');
+    navigate('forum');
+  } catch (error) {
+    // 409 — занятый ник/почта; 422 — серверная валидация; показываем понятно.
+    showError(dom.registerError, error.message);
+  } finally {
+    dom.registerSubmit.disabled = false;
+    dom.registerSubmit.textContent = label;
   }
 });
 
@@ -325,6 +466,10 @@ dom.logoutBtn.addEventListener('click', () => {
   render();
   toast('Вы вышли из аккаунта');
 });
+
+// Год в подвале — один раз при старте.
+const footYear = document.getElementById('foot-year');
+if (footYear) footYear.textContent = String(new Date().getFullYear());
 
 /* ------------------------------------------------------------------ */
 /* Категории                                                           */
@@ -1160,4 +1305,6 @@ store.subscribe(({ session }) => {
 });
 
 renderAds();
+applyTheme(readTheme());
+renderThemeDots();
 render();

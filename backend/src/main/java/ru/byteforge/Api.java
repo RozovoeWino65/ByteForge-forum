@@ -42,10 +42,29 @@ final class Api implements HttpHandler {
             case "/api/auth/login": {
                 require(method, "POST");
                 JsonObject auth = body(x);
-                String name = field(auth, "username", "Введите никнейм");
-                if (!name.matches("^[A-Za-z0-9_]{3,20}$"))
+                String email = field(auth, "email", "Введите e-mail").toLowerCase();
+                String password = field(auth, "password", "Введите пароль");
+                if (!email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"))
+                    throw new ApiError(422, "Введите корректный e-mail");
+                if (password.isEmpty()) throw new ApiError(422, "Введите пароль");
+                send(x, 200, store.login(email, password));
+                return;
+            }
+            case "/api/auth/register": {
+                require(method, "POST");
+                JsonObject auth = body(x);
+                String username = field(auth, "username", "Введите никнейм");
+                String email = field(auth, "email", "Введите e-mail").toLowerCase();
+                String password = field(auth, "password", "Введите пароль");
+                String confirm = field(auth, "confirm", "Повторите пароль");
+                if (!username.matches("^[A-Za-z0-9_]{3,20}$"))
                     throw new ApiError(422, "Никнейм: от 3 до 20 символов, только латинские буквы, цифры и «_»");
-                send(x, 200, store.login(name));
+                if (!email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"))
+                    throw new ApiError(422, "Введите корректный e-mail");
+                if (password.length() < 6 || password.length() > 128)
+                    throw new ApiError(422, "Пароль должен содержать от 6 до 128 символов");
+                if (!confirm.equals(password)) throw new ApiError(422, "Пароли не совпадают");
+                send(x, 201, store.register(username, email, password));
                 return;
             }
             case "/api/categories":

@@ -4,45 +4,102 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>ByteForge — форум</title>
-    <meta name="description" content="ByteForge — учебный форум: вход по никнейму, категории, сообщества и голосование за посты." />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%236c5ce7'/><text x='12' y='17' font-size='14' font-family='sans-serif' text-anchor='middle' fill='white'>B</text></svg>" />
+    <meta name="description" content="ByteForge — редакционный форум: регистрация по e-mail, категории, сообщества и голосование за посты." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' fill='%23121210'/><text x='12' y='17' font-size='14' font-family='sans-serif' text-anchor='middle' fill='%23f7f6f2'>B</text></svg>" />
     <link rel="stylesheet" href="css/styles.css" />
   </head>
   <body>
     <a class="skip-link" href="#main">Перейти к содержимому</a>
 
-    <!-- ЭКРАН 1. Вход по никнейму -->
+    <!-- ЭКРАН 1. Вход и регистрация (e-mail + пароль) -->
     <section class="auth" id="auth-view">
-      <div class="card auth__card">
-        <div class="brand brand--lg">
-          <span class="brand__mark" aria-hidden="true">B</span>
-          <span class="brand__name">ByteForge</span>
+      <div class="auth__grid">
+        <aside class="auth__aside">
+          <a class="brand brand--xl" href="#/login">
+            <span class="brand__name">ByteForge</span>
+          </a>
+          <p class="auth__index">01 — Доступ</p>
+          <h1 class="auth__display">Форум<br />как печатное<br />издание.</h1>
+          <p class="auth__lead">Тематические записи, сообщества и обсуждения — в строгой
+            типографике. Зарегистрируйтесь по e-mail, чтобы читать, писать и голосовать.</p>
+          <p class="auth__colophon">ByteForge · Учебный проект · УПП</p>
+        </aside>
+
+        <div class="auth__panel">
+          <!-- Вход -->
+          <form class="auth__card" id="login-form" novalidate>
+            <div class="auth__head">
+              <span class="micro">Вход</span>
+              <h2 class="auth__title">С возвращением</h2>
+            </div>
+
+            <label class="field" for="login-email">
+              <span class="field__label">E-mail</span>
+              <input class="input" id="login-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required />
+              <span class="field__error" id="login-email-error" role="alert" hidden></span>
+            </label>
+
+            <label class="field" for="login-password">
+              <span class="field__label">Пароль</span>
+              <span class="input-wrap">
+                <input class="input" id="login-password" name="password" type="password" autocomplete="current-password" placeholder="••••••" required />
+                <button class="input-toggle" type="button" data-toggle="login-password" aria-label="Показать пароль">Показать</button>
+              </span>
+              <span class="field__error" id="login-password-error" role="alert" hidden></span>
+            </label>
+
+            <p class="field__error" id="login-error" role="alert" hidden></p>
+            <button class="btn btn--primary btn--block" id="login-submit" type="submit">Войти</button>
+
+            <p class="auth__switch">Нет аккаунта? <a href="#/register" id="to-register">Зарегистрироваться</a></p>
+          </form>
+
+          <!-- Регистрация -->
+          <form class="auth__card" id="register-form" novalidate hidden>
+            <div class="auth__head">
+              <span class="micro">Регистрация</span>
+              <h2 class="auth__title">Создать аккаунт</h2>
+            </div>
+
+            <label class="field" for="register-username">
+              <span class="field__label">Никнейм</span>
+              <input class="input" id="register-username" name="username" type="text" autocomplete="username" placeholder="Artem_01" maxlength="20" required />
+              <span class="field__error" id="register-username-error" role="alert" hidden></span>
+            </label>
+
+            <label class="field" for="register-email">
+              <span class="field__label">E-mail</span>
+              <input class="input" id="register-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required />
+              <span class="field__error" id="register-email-error" role="alert" hidden></span>
+            </label>
+
+            <label class="field" for="register-password">
+              <span class="field__label">Пароль</span>
+              <span class="input-wrap">
+                <input class="input" id="register-password" name="password" type="password" autocomplete="new-password" placeholder="Не короче 6 символов" required />
+                <button class="input-toggle" type="button" data-toggle="register-password" aria-label="Показать пароль">Показать</button>
+              </span>
+              <span class="field__error" id="register-password-error" role="alert" hidden></span>
+            </label>
+
+            <label class="field" for="register-confirm">
+              <span class="field__label">Повторите пароль</span>
+              <span class="input-wrap">
+                <input class="input" id="register-confirm" name="confirm" type="password" autocomplete="new-password" placeholder="Ещё раз" required />
+                <button class="input-toggle" type="button" data-toggle="register-confirm" aria-label="Показать пароль">Показать</button>
+              </span>
+              <span class="field__error" id="register-confirm-error" role="alert" hidden></span>
+            </label>
+
+            <p class="field__error" id="register-error" role="alert" hidden></p>
+            <button class="btn btn--primary btn--block" id="register-submit" type="submit">Зарегистрироваться</button>
+
+            <p class="auth__switch">Уже есть аккаунт? <a href="#/login" id="to-login">Войти</a></p>
+          </form>
         </div>
-        <h1 class="auth__title">Вход на форум</h1>
-        <p class="muted">Введите никнейм — этого достаточно, чтобы читать, писать и голосовать. Если аккаунта ещё нет, он создастся автоматически.</p>
-
-        <form class="auth__form" id="login-form" novalidate>
-          <label class="field">
-            <span class="field__label">Никнейм</span>
-            <input
-              class="input"
-              id="login-username"
-              name="username"
-              type="text"
-              autocomplete="username"
-              placeholder="Например, Artem_01"
-              maxlength="20"
-              required
-            />
-          </label>
-
-          <p class="field__error" id="login-error" role="alert" hidden></p>
-          <button class="btn btn--primary btn--block" id="login-submit" type="submit">Войти</button>
-        </form>
-
-        <p class="auth__hint muted" id="auth-hint">
-          Никнейм: 3–20 символов, латинские буквы, цифры и «_». Пароль для MVP не нужен.
-        </p>
       </div>
     </section>
 
@@ -60,6 +117,10 @@
             <a class="nav__link" href="#/communities">Сообщества</a>
             <a class="nav__link" href="#/profile">Профиль</a>
           </nav>
+          <div class="theme-switch" id="theme-switch">
+            <span class="theme-switch__label">Тема</span>
+            <div class="theme-dots" id="theme-dots" role="group" aria-label="Цветовая тема"></div>
+          </div>
           <a class="userchip" id="user-chip" href="#/profile">
             <span class="avatar avatar--sm" id="user-avatar" aria-hidden="true"></span>
             <span class="userchip__name" id="user-name"></span>
@@ -107,6 +168,21 @@
         <!-- Боковой рекламный баннер (только на десктопе) -->
         <aside class="sidebar-ad" id="ad-sidebar" aria-label="Реклама"></aside>
       </div>
+
+      <footer class="site-foot">
+        <div class="site-foot__inner">
+          <div class="site-foot__brand">
+            <span class="brand__name">ByteForge</span>
+            <span class="micro muted">Редакционный форум · УПП</span>
+          </div>
+          <nav class="site-foot__links" aria-label="Подвал">
+            <a class="micro" href="#/forum">Лента</a>
+            <a class="micro" href="#/communities">Сообщества</a>
+            <a class="micro" href="#/profile">Профиль</a>
+          </nav>
+          <span class="micro muted">© <span id="foot-year">2026</span> ByteForge</span>
+        </div>
+      </footer>
     </div>
 
     <!-- Модальное окно создания поста -->

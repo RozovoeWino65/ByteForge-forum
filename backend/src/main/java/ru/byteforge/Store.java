@@ -60,33 +60,77 @@ final class Store implements AutoCloseable {
     }
 
     /* ------------------------------------------------------------------ */
-    /* Аутентификация: вход по никнейму                                    */
+    /* Аутентификация: e-mail + пароль (пароль хранится как PBKDF2-хеш)    */
     /* ------------------------------------------------------------------ */
 
-    /** Вход по никнейму: существующего пользователя находим, нового — создаём. */
-    synchronized Map<?, ?> login(String name) throws SQLException {
-        String id = null, canonical = null;
-        try (var stmt = query("SELECT id, username FROM users WHERE username=?", name); var rs = stmt.executeQuery()) {
-            if (rs.next()) { id = rs.getString("id"); canonical = rs.getString("username"); }
+    /** PBKDF2-HMAC-SHA256, 120 000 итераций. Формат хранения: base64(salt):base64(hash). */
+    private static String passwordHash(String password, byte[] salt) {
+        try {
+            javax.crypto.SecretKeyFactory factory = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            byte[] hash = factory.generateSecret(new javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, 120000, 256)).getEncoded();
+            return Base64.getEncoder().encodeToString(salt) + ":" + Base64.getEncoder().encodeToString(hash);
+        } catch (java.security.GeneralSecurityException e) { throw new IllegalStateException(e); }
+    }
+
+    private static boolean passwordMatches(String password, String encoded) {
+        if (encoded == null || encoded.indexOf(':') < 0) return false;
+        String[] parts = encoded.split(":", 2);
+        try {
+            String actual = passwordHash(password, Base64.getDecoder().decode(parts[0]));
+            return MessageDigest.isEqual(actual.getBytes(StandardCharsets.UTF_8), encoded.getBytes(StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException e) { return false; }
+    }
+
+    /** Регистрация: никнейм + e-mail + пароль. Если ник занимает «старый» аккаунт без
+     *  e-mail/пароля (созданный в эпоху входа по никнейму) — аккаунт «апгрейдится» с
+     *  сохранением id, постов и комментариев. Иначе занятый ник/почта → 409. */
+    synchronized Map<?, ?> register(String username, String email, String password) throws SQLException {
+        String mail = email.toLowerCase(Locale.ROOT);
+        String existingId = null, existingEmail = null, existingHash = null;
+        try (var stmt = query("SELECT id, email, password_hash FROM users WHERE username=?", username); var rs = stmt.executeQuery()) {
+            if (rs.next()) { existingId = rs.getString("id"); existingEmail = rs.getString("email"); existingHash = rs.getString("password_hash"); }
         }
-        if (id == null) {
-            id = "u_" + UUID.randomUUID();
-            try (var stmt = query("INSERT INTO users(id, username) VALUES (?, ?)", id, name)) { stmt.executeUpdate(); }
-            canonical = name;
+        byte[] salt = new byte[16]; RANDOM.nextBytes(salt);
+        String encoded = passwordHash(password, salt);
+        if (existingId != null) {
+            boolean legacy = existingEmail == null && existingHash == null;
+            if (!legacy) throw new ApiError(409, "Такой никнейм уже занят");
+            if (scalar("SELECT id FROM users WHERE email=?", mail) != null) throw new ApiError(409, "Эта почта уже используется");
+            try (var stmt = query("UPDATE users SET email=?, password_hash=? WHERE id=?", mail, encoded, existingId)) { stmt.executeUpdate(); }
+            return issueSession(existingId);
         }
+        if (scalar("SELECT id FROM users WHERE email=?", mail) != null) throw new ApiError(409, "Эта почта уже используется");
+        String id = "u_" + UUID.randomUUID();
+        try (var stmt = query("INSERT INTO users(id, username, email, password_hash) VALUES (?,?,?,?)", id, username, mail, encoded)) { stmt.executeUpdate(); }
+        return issueSession(id);
+    }
+
+    /** Вход по e-mail + паролю. Неверная почта или пароль — одинаковый ответ 401. */
+    synchronized Map<?, ?> login(String email, String password) throws SQLException {
+        String mail = email.toLowerCase(Locale.ROOT);
+        String id = null, encoded = null;
+        try (var stmt = query("SELECT id, password_hash FROM users WHERE email=?", mail); var rs = stmt.executeQuery()) {
+            if (rs.next()) { id = rs.getString("id"); encoded = rs.getString("password_hash"); }
+        }
+        if (id == null || !passwordMatches(password, encoded)) throw new ApiError(401, "Неверный e-mail или пароль");
+        return issueSession(id);
+    }
+
+    private Map<?, ?> issueSession(String userId) throws SQLException {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        try (var stmt = query("INSERT INTO sessions(token_hash,user_id) VALUES (?,?)", digest(token), id)) { stmt.executeUpdate(); }
-        return Map.of("user", userDto(id), "token", token);
+        try (var stmt = query("INSERT INTO sessions(token_hash,user_id) VALUES (?,?)", digest(token), userId)) { stmt.executeUpdate(); }
+        return Map.of("user", userDto(userId), "token", token);
     }
 
     private Map<?, ?> userDto(String id) throws SQLException {
-        try (var stmt = query("SELECT id, username, bio, created_at FROM users WHERE id=?", id); var rs = stmt.executeQuery()) {
+        try (var stmt = query("SELECT id, username, email, bio, created_at FROM users WHERE id=?", id); var rs = stmt.executeQuery()) {
             rs.next();
             Map<String, Object> user = new LinkedHashMap<>();
             user.put("id", rs.getString("id"));
             user.put("username", rs.getString("username"));
+            user.put("email", rs.getString("email"));
             user.put("bio", rs.getString("bio") == null ? "" : rs.getString("bio"));
             user.put("createdAt", rs.getObject("created_at", OffsetDateTime.class).toInstant().toString());
             return user;

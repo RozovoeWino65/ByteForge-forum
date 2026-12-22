@@ -18,12 +18,13 @@
  */
 
 const DB_KEY = 'byteforge:db';
-/** 3 — голоса, сообщества с участниками, профиль, лента «Топ» (старая база пересоздаётся). */
-const DB_VERSION = 3;
+/** 4 — у пользователей e-mail и хеш пароля (старая база пересоздаётся). */
+const DB_VERSION = 4;
 
 /** Ограничения полей — используются и в валидации, и в подсчёте символов в UI. */
 export const LIMITS = {
   username: { min: 3, max: 20 },
+  password: { min: 6, max: 128 },
   title: { min: 3, max: 140 },
   body: { min: 1, max: 3000 },
   comment: { min: 1, max: 2000 },
@@ -65,6 +66,32 @@ export function validateUsername(value) {
     throw new ApiError('В никнейме допустимы латинские буквы, цифры и «_»', 422);
   }
   return name;
+}
+
+/** E-mail: простая проверка формата; сервер дополнительно проверяет уникальность. */
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+export function validateEmail(value) {
+  const email = String(value ?? '').trim().toLowerCase();
+  if (!email) throw new ApiError('Введите e-mail', 422);
+  if (!EMAIL_RE.test(email)) throw new ApiError('Введите корректный e-mail', 422);
+  return email;
+}
+
+export function validatePassword(value) {
+  const password = String(value ?? '');
+  if (!password) throw new ApiError('Введите пароль', 422);
+  if (password.length < LIMITS.password.min || password.length > LIMITS.password.max) {
+    throw new ApiError('Пароль должен содержать от ' + LIMITS.password.min + ' до ' + LIMITS.password.max + ' символов', 422);
+  }
+  return password;
+}
+
+export function validatePasswordConfirm(password, confirm) {
+  const again = String(confirm ?? '');
+  if (!again) throw new ApiError('Повторите пароль', 422);
+  if (again !== password) throw new ApiError('Пароли не совпадают', 422);
+  return again;
 }
 
 export function validateTitle(value) {
@@ -199,6 +226,30 @@ const SEED_COMMUNITIES = [
 /* ------------------------------------------------------------------ */
 /* Мок-бэкенд на localStorage                                          */
 /* ------------------------------------------------------------------ */
+
+/** PBKDF2-SHA256 для мок-режима (пароль в localStorage хранится только хешем). */
+async function mockHashPassword(password) {
+  const salt = 'byteforge-mock';
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    const enc = new TextEncoder();
+    const key = await subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+    const bits = await subtle.deriveBits(
+      { name: 'PBKDF2', salt: enc.encode(salt), iterations: 120000, hash: 'SHA-256' },
+      key,
+      256,
+    );
+    return [...new Uint8Array(bits)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  }
+  const { createHash } = await import('node:crypto');
+  return createHash('sha256').update(salt + ':' + password).digest('hex');
+}
+
+/** Публичное представление пользователя: без хеша пароля (как на бэкенде). */
+function publicUser(user) {
+  const { passwordHash, ...rest } = user;
+  return rest;
+}
 
 function createMockTransport({ storage, seed, delay }) {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -358,17 +409,38 @@ function createMockTransport({ storage, seed, delay }) {
   }
 
   return {
-    async login(username) {
+    async register({ username, email, password }) {
       await sleep(delay);
       const db = loadDb();
-      const needle = username.toLowerCase();
-      let user = db.users.find((u) => u.username.toLowerCase() === needle);
-      if (!user) {
-        user = { id: createId('user'), username, bio: '', createdAt: new Date().toISOString() };
-        db.users.push(user);
-        saveDb(db);
+      const mail = String(email).toLowerCase();
+      const existing = db.users.find((u) => u.username.toLowerCase() === username.toLowerCase());
+      if (existing && !(existing.email == null && existing.passwordHash == null)) {
+        throw new ApiError('Такой никнейм уже занят', 409);
       }
-      return { user: { ...user }, token: 'mock.' + user.id };
+      if (db.users.some((u) => (u.email || '').toLowerCase() === mail && u !== existing)) {
+        throw new ApiError('Эта почта уже используется', 409);
+      }
+      const hash = await mockHashPassword(password);
+      let user = existing;
+      if (user) {
+        user.email = mail; user.passwordHash = hash;
+      } else {
+        user = { id: createId('user'), username, email: mail, passwordHash: hash, bio: '', createdAt: new Date().toISOString() };
+        db.users.push(user);
+      }
+      saveDb(db);
+      return { user: publicUser(user), token: 'mock.' + user.id };
+    },
+
+    async login({ email, password }) {
+      await sleep(delay);
+      const db = loadDb();
+      const mail = String(email).toLowerCase();
+      const user = db.users.find((u) => (u.email || '').toLowerCase() === mail && u.passwordHash);
+      if (!user) throw new ApiError('Неверный e-mail или пароль', 401);
+      const hash = await mockHashPassword(password);
+      if (hash !== user.passwordHash) throw new ApiError('Неверный e-mail или пароль', 401);
+      return { user: publicUser(user), token: 'mock.' + user.id };
     },
 
     async listCategories() {
@@ -567,7 +639,7 @@ function createMockTransport({ storage, seed, delay }) {
         .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
         .map((post) => enrichPost(db, post, session));
       return {
-        user: user ? { ...user } : { id: userId, username: session.user.username, bio: '', createdAt: null },
+        user: user ? publicUser(user) : { id: userId, username: session.user.username, email: '', bio: '', createdAt: null },
         postCount: mine.length,
         commentCount: db.comments.filter((comment) => comment.authorId === userId).length,
         posts: mine,
@@ -614,7 +686,9 @@ function createRestTransport({ baseUrl }) {
   };
 
   return {
-    login: (username) => request('/auth/login', { method: 'POST', body: { username } }),
+    register: ({ username, email, password, confirm }) =>
+      request('/auth/register', { method: 'POST', body: { username, email, password, confirm } }),
+    login: ({ email, password }) => request('/auth/login', { method: 'POST', body: { email, password } }),
     listCategories: () => request('/categories'),
     listPosts: ({ categoryId = null, communityId = null, sort = 'new' } = {}, session = null) =>
       request('/posts' + qs({ categoryId, communityId, sort }), { session }),
@@ -671,9 +745,21 @@ export function createApi(options = {}) {
     mode,
     extensions,
 
-    /** Вход по никнейму: если пользователя нет — аккаунт создаётся автоматически. */
+    /** Регистрация: никнейм + e-mail + пароль (пароль уходит на сервер и хранится хешем). */
+    async register(input = {}) {
+      const username = validateUsername(input.username);
+      const email = validateEmail(input.email);
+      const password = validatePassword(input.password);
+      const confirm = validatePasswordConfirm(password, input.confirm);
+      return transport.register({ username, email, password, confirm });
+    },
+
+    /** Вход по e-mail + паролю. */
     async login(input = {}) {
-      return transport.login(validateUsername(input.username));
+      const email = validateEmail(input.email);
+      const password = String(input.password ?? '');
+      if (!password) throw new ApiError('Введите пароль', 422);
+      return transport.login({ email, password });
     },
 
     async listCategories() {

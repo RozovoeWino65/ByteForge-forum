@@ -24,6 +24,42 @@ function readOverride() {
 
 const override = readOverride();
 
+/**
+ * Темы оформления (акцентный цвет). Структура монохромная, меняется только акцент.
+ * theme === null — «Графит», текущий монохромный вид (чёрный акцент).
+ */
+export const THEMES = [
+  { id: null, label: 'Графит' },
+  { id: 'teal', label: 'Бирюза' },
+  { id: 'orange', label: 'Оранжевый' },
+  { id: 'burgundy', label: 'Бургунди' },
+  { id: 'magenta', label: 'Маджента' },
+];
+
+const THEME_KEY = 'byteforge:theme';
+
+/** Выбранная тема: ?theme=… → localStorage → «Графит» (null). */
+export function readTheme() {
+  const fromUrl = params.get('theme');
+  const valid = (value) => value === 'graphite' || THEMES.some((t) => t.id === value);
+  if (fromUrl && valid(fromUrl)) return fromUrl === 'graphite' ? null : fromUrl;
+  try {
+    const saved = globalThis.localStorage?.getItem(THEME_KEY);
+    if (saved && valid(saved)) return saved === 'graphite' ? null : saved;
+  } catch {
+    /* приватный режим — без сохранения */
+  }
+  return null;
+}
+
+export function rememberTheme(id) {
+  try {
+    globalThis.localStorage?.setItem(THEME_KEY, id ?? 'graphite');
+  } catch {
+    /* приватный режим браузера — не критично */
+  }
+}
+
 export const CONFIG = {
   /**
    * 'rest' — работаем с бэкендом (по умолчанию),
